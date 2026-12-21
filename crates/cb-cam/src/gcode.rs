@@ -1,0 +1,180 @@
+//! Writing G-code. The laser is off at the start, at the end, and during every
+//! rapid move.
+
+use crate::CamError;
+use crate::options::{JobOptions, PowerMode, StartMode};
+use crate::toolpath::{Move, Toolpath};
+use cb_core::kurbo::{Point, Rect};
+use serde::{Deserialize, Serialize};
+use std::fmt::Write;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GCodeDialect {
+    /// GRBL 1.1, grblHAL and FluidNC.
+    #[default]
+    Grbl,
+    /// Marlin 2 with inline laser power.
+    Marlin,
+}
+
+struct Writer<'a> {
+    out: String,
+    options: &'a JobOptions,
+    zero: Point,
+    x: String,
+    y: String,
+    feed: String,
+    power: String,
+}
+
+/// Fixed point with three decimals and no trailing zeros.
+fn number(v: f64) -> String {
+    let mut text = format!("{v:.3}");
+    let kept = text.trim_end_matches('0').trim_end_matches('.').len();
+    text.truncate(kept);
+    if text == "-0" { "0".into() } else { text }
+}
+
+impl<'a> Writer<'a> {
+    fn new(options: &'a JobOptions, zero: Point) -> Self {
+        Self {
+            out: String::new(),
+            options,
+            zero,
+            x: String::new(),
+            y: String::new(),
+            feed: String::new(),
+            power: String::new(),
+        }
+    }
+
+    fn line(&mut self, text: &str) {
+        self.out.push_str(text);
+        self.out.push('\n');
+    }
+
+    fn header(&mut self) {
+        self.line("; CutBeam");
+        self.line("G21");
+        self.line("G90");
+        if self.options.dialect == GCodeDialect::Grbl {
+            self.line("G94");
+        }
+        self.line("M5 S0");
+        if self.options.start == StartMode::CurrentPosition {
+            self.line("G92 X0 Y0");
+        }
+    }
+
+    fn laser_on_word(&self) -> &'static str {
+        match (self.options.dialect, self.options.power_mode) {
+            (GCodeDialect::Grbl, PowerMode::Dynamic) => "M4 S0",
+            (GCodeDialect::Grbl, PowerMode::Constant) => "M3 S0",
+            (GCodeDialect::Marlin, PowerMode::Dynamic) => "M4 I S0",
+            (GCodeDialect::Marlin, PowerMode::Constant) => "M3 I S0",
+        }
+    }
+
+    fn footer(&mut self) {
+        self.line("M5 S0");
+        self.line("M9");
+        if self.options.return_home {
+            self.line("G0 X0 Y0");
+        }
+        if self.options.start == StartMode::CurrentPosition {
+            self.line("G92.1");
+        }
+    }
+
+    /// Writes a move with only the words that changed.
+    fn travel(&mut self, word: &str, to: Point, power_pct: f64, feed: Option<f64>) {
+        let p = self.options.to_machine(to, self.zero);
+        let (x, y) = (number(p.x), number(p.y));
+        // Rounding up must not go over the maximum.
+        let s = number((power_pct / 100.0 * self.options.s_max).round());
+        let mut line = String::from(word);
+        if x != self.x {
+            let _ = write!(line, " X{x}");
+        }
+        if y != self.y {
+            let _ = write!(line, " Y{y}");
+        }
+        if line.len() == word.len() {
+            // Shorter than the resolution: nothing to do.
+            return;
+        }
+        if s != self.power {
+            let _ = write!(line, " S{s}");
+            self.power = s;
+        }
+        if let Some(feed) = feed.map(number)
+            && feed != self.feed
+        {
+            let _ = write!(line, " F{feed}");
+            self.feed = feed;
+        }
+        (self.x, self.y) = (x, y);
+        self.line(&line);
+    }
+}
+
+pub fn to_gcode(toolpath: &Toolpath, options: &JobOptions) -> Result<String, CamError> {
+    options.validate()?;
+    let bounds = toolpath.burn_bounds().ok_or(CamError::NothingToBurn)?;
+    let mut w = Writer::new(options, options.program_zero(bounds));
+    w.header();
+    let mut air = false;
+    for block in &toolpath.blocks {
+        w.line(&format!("; {} pass {}", block.layer, block.pass));
+        if block.air_assist != air {
+            air = block.air_assist;
+            w.line(if air { "M8" } else { "M9" });
+        }
+        let on = w.laser_on_word();
+        w.line(on);
+        w.power = "0".into();
+        for m in &block.moves {
+            match m {
+                Move::Rapid(r) => w.travel("G0", r.to, 0.0, None),
+                Move::Cut(c) => w.travel(
+                    "G1",
+                    c.to,
+                    f64::from(c.power_pct),
+                    Some(f64::from(c.speed_mm_min)),
+                ),
+            }
+        }
+        w.line("M5 S0");
+        w.power = "0".into();
+    }
+    w.footer();
+    Ok(w.out)
+}
+
+/// Goes around `bounds` with the laser off, to check the position of the job.
+pub fn frame_gcode(bounds: Rect, speed_mm_min: f64, options: &JobOptions) -> Result<String, CamError> {
+    options.validate()?;
+    if !(bounds.is_finite() && speed_mm_min.is_finite() && speed_mm_min > 0.0) {
+        return Err(CamError::BadOption("frame"));
+    }
+    let zero = options.program_zero(bounds);
+    let mut w = Writer::new(options, zero);
+    w.header();
+    w.power = "0".into();
+    let corners = [
+        (bounds.x0, bounds.y0),
+        (bounds.x1, bounds.y0),
+        (bounds.x1, bounds.y1),
+        (bounds.x0, bounds.y1),
+        (bounds.x0, bounds.y0),
+    ];
+    for corner in corners {
+        w.travel("G1", corner.into(), 0.0, Some(speed_mm_min));
+    }
+    if options.start == StartMode::CurrentPosition {
+        w.travel("G1", zero, 0.0, Some(speed_mm_min));
+        w.line("G92.1");
+    }
+    Ok(w.out)
+}
