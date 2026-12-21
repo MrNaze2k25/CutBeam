@@ -1,0 +1,29 @@
+//! Core of CutBeam: project model, geometry and undoable commands.
+//!
+//! Lengths are millimetres and the Y axis points up. Every change to a
+//! [`Project`] goes through [`CommandRegistry::execute`].
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
+
+pub mod command;
+pub mod geom;
+pub mod image;
+pub mod layer;
+pub mod project;
+pub mod qr;
+pub mod shape;
+pub mod text;
+pub mod units;
+
+pub use command::{
+    AlignMode, Axis, BooleanOp, Command, CommandError, CommandRegistry, OffsetCorner, Outcome,
+    StackOrder,
+};
+pub use image::{DitherMode, ImageData};
+pub use kurbo;
+pub use layer::{CutLayer, CutMode, LayerError, LayerId};
+pub use project::{BedConfig, Origin, Page, Project, SCHEMA_VERSION, VariableData};
+pub use shape::{NewShape, Shape, ShapeError, ShapeId, ShapeKind};
+pub use text::{AlignX, AlignY, FontBook, TextError, TextShape, TextSpec};
