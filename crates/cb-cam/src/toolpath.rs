@@ -2,7 +2,7 @@
 
 use crate::options::{JobOptions, LayerOrder, StartMode};
 use crate::{CamError, MAX_MOVES, fill, line, raster};
-use cb_core::geom::{DEFAULT_TOLERANCE_MM, FillRule, Polyline, Region, flatten};
+use cb_core::geom::{FillRule, Polyline, Region, flatten};
 use cb_core::kurbo::{Point, Rect};
 use cb_core::shape::Leaf;
 use cb_core::{CutLayer, CutMode, LayerId, Project, ShapeKind};
@@ -234,7 +234,7 @@ fn add_layer(
         .leaves
         .iter()
         .filter(|l| !matches!(l.shape.kind, ShapeKind::Image(_)))
-        .map(|l| (flatten(&l.path(), DEFAULT_TOLERANCE_MM), l))
+        .map(|l| (flatten(&l.path(), options.tolerance_mm), l))
         .collect();
     // Run-ups stay on the bed when its position is known.
     let limits = (options.start == StartMode::Absolute).then(|| options.bed.rect());

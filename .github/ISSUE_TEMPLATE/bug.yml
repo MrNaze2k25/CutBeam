@@ -1,0 +1,26 @@
+name: Bug / Signaler un bug
+description: Something does not work / Quelque chose ne marche pas
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / Que s'est-il passé ?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What makes it happen again? / Que faut-il faire pour le revoir ?
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Technical details / Diagnostic technique
+      description: In CutBeam, Help > Report a bug can copy them for you. / Dans CutBeam, Aide > Signaler un bug peut les copier.
+      render: text
+  - type: input
+    id: machine
+    attributes:
+      label: Machine

@@ -1,0 +1,425 @@
+//! Animated preview of the job.
+//!
+//! Moves are drawn into a picture, so a photo with millions of dots stays
+//! smooth: each frame only adds the moves that are new.
+
+use crate::i18n::Explain;
+use crate::icons::{Icon, IconButton};
+use crate::jobs::{Job, Purpose, duration_text};
+use crate::machine_panels::stats_grid;
+use crate::state::State;
+use crate::theme;
+use cb_cam::Move;
+use cb_core::kurbo::{Point, Rect as BedRect};
+use cb_mcp::Workspace;
+use eframe::egui::{
+    self, Color32, ColorImage, Pos2, Rect, Sense, Slider, Stroke, StrokeKind, TextureHandle,
+    TextureOptions, Ui, pos2, vec2,
+};
+
+const TRAVEL: Color32 = Color32::from_rgb(0xF2, 0xA6, 0x9C);
+
+/// Picture of the bed with the first `done` moves on it.
+struct Plot {
+    image: ColorImage,
+    bed: BedRect,
+    travel: bool,
+    done: usize,
+    texture: Option<TextureHandle>,
+}
+
+impl Plot {
+    fn new(size: [usize; 2], bed: BedRect, travel: bool) -> Self {
+        Self {
+            image: ColorImage::filled(size, Color32::WHITE),
+            bed,
+            travel,
+            done: 0,
+            texture: None,
+        }
+    }
+
+    fn place(&self, p: Point) -> (f64, f64) {
+        let [w, h] = self.image.resolution().map(|v| v as f64);
+        (
+            (p.x - self.bed.x0) / self.bed.width() * w,
+            (self.bed.y1 - p.y) / self.bed.height() * h,
+        )
+    }
+
+    /// `width_mm` is the strip burnt by a sweep; outlines are always solid.
+    fn draw(&mut self, m: &Move, width_mm: Option<f64>) {
+        let color = match m {
+            Move::Cut(c) if c.power_pct > 0.0 => {
+                // Never lighter than a visible gray.
+                let level = 200.0 - f64::from(c.power_pct) * 2.0;
+                Color32::from_gray(level.clamp(0.0, 200.0) as u8)
+            }
+            _ if self.travel => TRAVEL,
+            _ => return,
+        };
+        let (from, to) = m.ends();
+        let (a, b) = (self.place(from), self.place(to));
+        let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).ceil().max(1.0);
+        // The bed never spans more pixels than a screen; far moves are cut.
+        let steps = steps.min(20_000.0) as u32;
+        let [w, h] = self.image.resolution();
+        let pixels_per_mm = w as f64 / self.bed.width();
+        let length = (b.0 - a.0).hypot(b.1 - a.1) / f64::from(steps + 1);
+        let cover = width_mm.map_or(1.0, |mm| {
+            (length * (mm * pixels_per_mm).min(1.0)).clamp(0.0, 1.0) as f32
+        });
+        for i in 0..=steps {
+            let t = f64::from(i) / f64::from(steps);
+            let x = a.0 + (b.0 - a.0) * t;
+            let y = a.1 + (b.1 - a.1) * t;
+            if x < 0.0 || y < 0.0 || x >= w as f64 || y >= h as f64 {
+                continue;
+            }
+            let pixel = &mut self.image.pixels_mut()[y as usize * w + x as usize];
+            // Travel lines stay behind the burnt ones.
+            if color == TRAVEL {
+                if *pixel == Color32::WHITE {
+                    *pixel = color;
+                }
+                continue;
+            }
+            if *pixel == TRAVEL {
+                *pixel = Color32::WHITE;
+            }
+            // Dots smaller than a pixel only darken it a little, so a dithered
+            // photo keeps its shades.
+            *pixel = pixel.lerp_to_gamma(color, cover);
+        }
+    }
+
+    fn advance(&mut self, moves: &[(&Move, Option<f64>)], until: usize) -> bool {
+        if until < self.done {
+            self.image.pixels_mut().fill(Color32::WHITE);
+            self.done = 0;
+        }
+        let changed = until != self.done || self.texture.is_none();
+        for (m, width) in &moves[self.done..until] {
+            self.draw(m, *width);
+        }
+        self.done = until;
+        changed
+    }
+}
+
+pub struct PreviewWindow {
+    pub open: bool,
+    job: Option<Job>,
+    problem: Option<String>,
+    /// Revision of the project the job was computed from.
+    revision: Option<u64>,
+    time: f64,
+    playing: bool,
+    speed: f64,
+    travel: bool,
+    plot: Option<Plot>,
+}
+
+impl Default for PreviewWindow {
+    fn default() -> Self {
+        Self {
+            open: false,
+            job: None,
+            problem: None,
+            revision: None,
+            time: 0.0,
+            playing: false,
+            speed: 10.0,
+            travel: true,
+            plot: None,
+        }
+    }
+}
+
+impl PreviewWindow {
+    pub fn toggle(&mut self, _w: &Workspace) {
+        self.open = !self.open;
+        self.revision = None;
+        self.playing = false;
+    }
+
+    pub fn receive(&mut self, result: Result<Job, cb_cam::CamError>, lang: crate::i18n::Lang) {
+        self.plot = None;
+        self.problem = None;
+        match result {
+            Ok(job) => {
+                self.time = job.timeline.duration();
+                self.job = Some(job);
+            }
+            Err(e) => {
+                self.job = None;
+                self.problem = Some(e.explain(lang));
+            }
+        }
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.open && self.playing
+    }
+}
+
+pub fn show(ctx: &egui::Context, state: &mut State, w: &Workspace) {
+    if !state.preview.open {
+        return;
+    }
+    let revision = w.registry.revision();
+    if state.preview.revision != Some(revision) && !state.job.is_busy() {
+        state.preview.revision = Some(revision);
+        let selection = state.selection.clone();
+        state.job.start(w, &selection, Purpose::Preview);
+    }
+    let mut open = true;
+    let screen = ctx.content_rect();
+    let title = state.t("Aperçu", "Preview").to_owned();
+    egui::Window::new(title)
+        .id(egui::Id::unique("preview"))
+        .open(&mut open)
+        .default_size(vec2(
+            (screen.width() * 0.7).min(980.0),
+            (screen.height() * 0.72).min(720.0),
+        ))
+        .max_size(screen.size() - vec2(40.0, 60.0))
+        .min_size(vec2(520.0, 360.0))
+        .default_pos(screen.center())
+        .pivot(egui::Align2::CENTER_CENTER)
+        .constrain(true)
+        .resizable(true)
+        .show(ctx, |ui| {
+            egui::Panel::right("preview-side")
+                .resizable(false)
+                .exact_size(210.0)
+                .show(ui, |ui| side(ui, state, w));
+            egui::Panel::bottom("preview-controls")
+                .resizable(false)
+                .show_separator_line(false)
+                .show(ui, |ui| controls(ui, state));
+            egui::CentralPanel::no_frame().show(ui, |ui| plate(ui, state, w));
+        });
+    state.preview.open = open;
+}
+
+fn side(ui: &mut Ui, state: &mut State, w: &Workspace) {
+    ui.add_space(4.0);
+    if let Some(job) = &state.preview.job {
+        stats_grid(ui, state, &job.stats);
+        for warning in &job.toolpath.warnings {
+            ui.colored_label(theme::AMBER, warning.explain(state.lang()));
+        }
+    }
+    ui.separator();
+    let label = state.t("Voir les déplacements", "Show travel moves");
+    if ui.checkbox(&mut state.preview.travel, label).changed() {
+        state.preview.plot = None;
+    }
+    let label = state.t("Seulement la sélection", "Selection only");
+    if ui.checkbox(&mut state.job.selection_only, label).changed() {
+        state.preview.revision = None;
+    }
+    if state.preview.revision != Some(w.registry.revision()) {
+        ui.weak(state.t("Mise à jour…", "Updating…"));
+    }
+}
+
+fn controls(ui: &mut Ui, state: &mut State) {
+    let lang = state.lang();
+    let duration = state
+        .preview
+        .job
+        .as_ref()
+        .map_or(0.0, |j| j.timeline.duration());
+    let p = &mut state.preview;
+    let ready = p.job.is_some();
+    if p.playing {
+        let dt = f64::from(ui.input(|i| i.stable_dt)).min(0.1);
+        p.time += dt * p.speed;
+        if p.time >= duration {
+            p.time = duration;
+            p.playing = false;
+        }
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let (icon, name) = if p.playing {
+            (Icon::Pause, "Pause")
+        } else {
+            (Icon::Play, lang.t("Lecture", "Play"))
+        };
+        if IconButton::new(icon, name)
+            .size(30.0)
+            .enabled(ready)
+            .show(ui)
+            .clicked()
+        {
+            p.playing = !p.playing;
+            if p.playing && p.time >= duration {
+                p.time = 0.0;
+            }
+        }
+        ui.add_enabled_ui(ready, |ui| {
+            let mut percent = if duration > 0.0 {
+                p.time / duration * 100.0
+            } else {
+                0.0
+            };
+            ui.spacing_mut().slider_width = (ui.available_width() - 330.0).max(80.0);
+            let slider = Slider::new(&mut percent, 0.0..=100.0)
+                .suffix(" %")
+                .max_decimals(1);
+            if ui.add(slider).changed() {
+                p.time = percent / 100.0 * duration;
+                p.playing = false;
+            }
+        });
+        ui.label(format!(
+            "{} / {}",
+            duration_text(p.time),
+            duration_text(duration)
+        ));
+        ui.spacing_mut().slider_width = 70.0;
+        ui.add(
+            Slider::new(&mut p.speed, 1.0..=40.0)
+                .step_by(1.0)
+                .suffix("×")
+                .text(lang.t("vitesse", "speed")),
+        );
+    });
+    ui.add_space(4.0);
+}
+
+fn plate(ui: &mut Ui, state: &mut State, w: &Workspace) {
+    let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+    let painter = ui.painter().with_clip_rect(area);
+    painter.rect_filled(area, 3.0, theme::OFF_BED);
+    let message = |text: &str| {
+        painter.text(
+            area.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(14.0),
+            theme::TEXT,
+        );
+    };
+    let p = &mut state.preview;
+    let Some(job) = &p.job else {
+        match &p.problem {
+            Some(problem) => message(problem),
+            None => message(state.settings.lang.t("Calcul…", "Computing…")),
+        }
+        return;
+    };
+    let bed = w.project.bed.rect();
+    let room = area.shrink(12.0);
+    let scale =
+        (f64::from(room.width()) / bed.width()).min(f64::from(room.height()) / bed.height());
+    let size = vec2((bed.width() * scale) as f32, (bed.height() * scale) as f32);
+    if size.x < 2.0 || size.y < 2.0 {
+        return;
+    }
+    let rect = Rect::from_center_size(room.center(), size);
+    let dots = ui.ctx().pixels_per_point();
+    let pixels = [
+        (size.x * dots).round().clamp(2.0, 4096.0) as usize,
+        (size.y * dots).round().clamp(2.0, 4096.0) as usize,
+    ];
+    let fits = p
+        .plot
+        .as_ref()
+        .is_some_and(|plot| plot.image.resolution() == pixels && plot.bed == bed);
+    if !fits {
+        p.plot = Some(Plot::new(pixels, bed, p.travel));
+    }
+    let Some(plot) = &mut p.plot else {
+        return;
+    };
+    let moves: Vec<(&Move, Option<f64>)> = job
+        .toolpath
+        .blocks
+        .iter()
+        .flat_map(|b| {
+            let width = job.intervals.get(&b.layer).copied();
+            b.moves.iter().map(move |m| (m, width))
+        })
+        .collect();
+    let (index, part) = job.timeline.at(p.time).unwrap_or((0, 0.0));
+    let until = if part >= 1.0 { index + 1 } else { index };
+    if plot.advance(&moves, until.min(moves.len())) {
+        let image = plot.image.clone();
+        match &mut plot.texture {
+            Some(texture) => texture.set(image, TextureOptions::LINEAR),
+            None => {
+                let name = "job-preview";
+                plot.texture = Some(ui.ctx().load_texture(name, image, TextureOptions::LINEAR));
+            }
+        }
+    }
+    if let Some(texture) = &plot.texture {
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        painter.image(texture.id(), rect, uv, Color32::WHITE);
+    }
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0, theme::BACKGROUND),
+        StrokeKind::Outside,
+    );
+    if let Some((current, _)) = moves.get(index) {
+        let place = |p: Point| -> Pos2 {
+            pos2(
+                rect.left() + ((p.x - bed.x0) * scale) as f32,
+                rect.top() + ((bed.y1 - p.y) * scale) as f32,
+            )
+        };
+        let (from, to) = current.ends();
+        let head = place(from.lerp(to, part));
+        if part < 1.0 && current.is_burning() {
+            painter.line_segment([place(from), head], Stroke::new(1.2, Color32::BLACK));
+        }
+        let color = if current.is_burning() {
+            theme::CYAN_BRIGHT
+        } else {
+            theme::RED
+        };
+        painter.circle(head, 4.5, color, Stroke::new(1.5, Color32::WHITE));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cb_cam::CutSegment;
+
+    #[test]
+    fn plot_draws_forward_and_starts_again_when_going_back() {
+        let cut = |x0: f64, x1: f64| {
+            Move::Cut(CutSegment {
+                from: Point::new(x0, 5.0),
+                to: Point::new(x1, 5.0),
+                power_pct: 100.0,
+                speed_mm_min: 1000.0,
+            })
+        };
+        let list = [cut(0.0, 4.0), cut(6.0, 1e9)];
+        let moves: Vec<(&Move, Option<f64>)> = list.iter().map(|m| (m, None)).collect();
+        let mut plot = Plot::new([100, 100], BedRect::new(0.0, 0.0, 10.0, 10.0), true);
+        let dark = |p: &Plot| {
+            p.image
+                .pixels()
+                .iter()
+                .filter(|c| **c == Color32::BLACK)
+                .count()
+        };
+        plot.advance(&moves, 1);
+        assert_eq!(dark(&plot), 41);
+        plot.advance(&moves, 2);
+        assert!(dark(&plot) > 41);
+        plot.advance(&moves, 1);
+        assert_eq!(dark(&plot), 41);
+        plot.advance(&moves, 0);
+        assert_eq!(dark(&plot), 0);
+    }
+}

@@ -28,6 +28,7 @@ pub struct JobSettings {
     pub anchor: Anchor,
     pub order: LayerOrder,
     pub return_home: bool,
+    pub tolerance_mm: f64,
 }
 
 impl Default for JobSettings {
@@ -43,6 +44,7 @@ impl Default for JobSettings {
             anchor: Anchor::default(),
             order: LayerOrder::EngraveFirst,
             return_home: true,
+            tolerance_mm: 0.01,
         }
     }
 }
@@ -148,6 +150,7 @@ impl Workspace {
             rapid_speed_mm_min: s.max_speed_mm_min,
             acceleration_mm_s2: s.acceleration_mm_s2,
             return_home: s.return_home,
+            tolerance_mm: s.tolerance_mm,
             only,
             ..JobOptions::new(self.project.bed.clone())
         }

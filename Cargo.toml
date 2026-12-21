@@ -8,6 +8,8 @@ edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
 authors = ["The CutBeam contributors"]
+# Parts of one application, not libraries for crates.io.
+publish = false
 
 [workspace.dependencies]
 cb-core = { path = "crates/cb-core" }
@@ -23,13 +25,13 @@ thiserror = "2"
 kurbo = "0.13"
 i_overlay = "9"
 fontdb = "0.24"
-ttf-parser = "0.25"
+skrifa = "0.49"
 miniz_oxide = "0.8"
 qrcode = { version = "0.15", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 usvg = "0.51"
 serialport = { version = "4", default-features = false }
-ureq = { version = "3", default-features = false, features = ["gzip", "native-tls"] }
+ureq = { version = "3", default-features = false, features = ["gzip", "native-tls-no-default"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

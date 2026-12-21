@@ -1,0 +1,20 @@
+name: Machine profile / Profil de machine
+description: Add or correct a machine / Ajouter ou corriger une machine
+labels: [machine]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Brand and model / Marque et modèle
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Answer to $$ and $I / Réponse à $$ et $I
+      description: Type them in the Console panel. / Tapez-les dans le panneau Console.
+      render: text
+  - type: input
+    id: source
+    attributes:
+      label: Page with the specifications / Page des caractéristiques

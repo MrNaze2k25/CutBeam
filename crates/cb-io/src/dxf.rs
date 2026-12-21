@@ -179,7 +179,9 @@ fn header_unit(header: &Entity<'_>) -> f64 {
 /// Reads the outlines. Separate lines and arcs that touch become one path, so
 /// that they can be filled and offset.
 pub fn import(data: &[u8]) -> Result<Imported, IoError> {
-    if data.starts_with(b"AutoCAD Binary DXF") {
+    // The binary form says so in its first line.
+    let start = &data[..data.len().min(22)];
+    if start.windows(10).any(|w| w == b"Binary DXF") {
         return Err(IoError::Dxf(
             "binary files are not supported, save it as text (ASCII)".into(),
         ));
@@ -721,12 +723,7 @@ mod tests {
 
     #[test]
     fn broken_files_are_errors() {
-        for bad in [
-            &b""[..],
-            b"hello",
-            b"AutoCAD Binary DXF\r\n",
-            b"0\nSECTION\n2",
-        ] {
+        for bad in [&b""[..], b"hello", b"Some Binary DXF\r\n", b"0\nSECTION\n2"] {
             assert!(import(bad).is_err());
         }
         // A block that contains itself.

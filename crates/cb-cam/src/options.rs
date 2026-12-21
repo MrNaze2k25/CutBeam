@@ -75,6 +75,8 @@ pub struct JobOptions {
     pub only: Option<Vec<ShapeId>>,
     /// Go back to the machine origin, or to the start point, at the end.
     pub return_home: bool,
+    /// Largest gap between a curve and the moves that follow it.
+    pub tolerance_mm: f64,
 }
 
 impl JobOptions {
@@ -91,6 +93,7 @@ impl JobOptions {
             bed,
             only: None,
             return_home: true,
+            tolerance_mm: cb_core::geom::DEFAULT_TOLERANCE_MM,
         }
     }
 
@@ -104,6 +107,9 @@ impl JobOptions {
         }
         if !positive(self.acceleration_mm_s2) {
             return Err(CamError::BadOption("acceleration_mm_s2"));
+        }
+        if !(0.0001..=1.0).contains(&self.tolerance_mm) {
+            return Err(CamError::BadOption("tolerance_mm"));
         }
         if !self.bed.is_valid() {
             return Err(CamError::BadOption("bed"));

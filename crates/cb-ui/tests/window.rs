@@ -1,0 +1,493 @@
+//! Drives the real application without opening a window.
+//!
+//! `CUTBEAM_SHOTS=folder cargo test -p cb-ui --test window` also writes
+//! pictures of every screen, to look at them.
+
+use cb_controller::ControllerState;
+use cb_core::{Command, CutMode, ImageData, LayerId, NewShape, ShapeKind, TextShape, TextSpec};
+use cb_ui::actions::{Action, Dialog, Tool};
+use cb_ui::dialogs::SettingsTab;
+use cb_ui::i18n::Lang;
+use cb_ui::settings::AppSettings;
+use cb_ui::{App, Folder};
+use eframe::egui::{Key, Modifiers, PointerButton, Pos2, Vec2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+struct Desk {
+    harness: Harness<'static, App>,
+    folder: PathBuf,
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+impl Desk {
+    fn new(name: &str, size: Vec2, lang: Lang) -> Self {
+        let folder = std::env::temp_dir().join(format!("cutbeam-ui-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let settings = AppSettings {
+            lang,
+            ..AppSettings::default()
+        };
+        settings.save(&Folder::at(&folder)).unwrap();
+        let place = folder.clone();
+        let mut builder = Harness::builder()
+            .with_size(size)
+            .with_step_dt(1.0 / 60.0)
+            // Fails on the splitters of the dock library; `named` checks ours.
+            .with_accessibility_check(false);
+        if std::env::var_os("CUTBEAM_SHOTS").is_some() {
+            builder = builder.wgpu();
+        }
+        let harness =
+            builder.build_eframe(move |cc| App::new(&cc.egui_ctx, Folder::at(&place), None));
+        let mut desk = Self { harness, folder };
+        desk.steps(4);
+        desk
+    }
+
+    fn standard(name: &str) -> Self {
+        Self::new(name, vec2(1360.0, 860.0), Lang::Fr)
+    }
+
+    fn steps(&mut self, count: usize) {
+        for _ in 0..count {
+            self.harness.step();
+        }
+    }
+
+    fn ask(&mut self, action: Action) {
+        self.harness.state_mut().state.ask(action);
+        self.steps(4);
+    }
+
+    fn run(&mut self, command: Command) {
+        let shared = self.harness.state().shared.clone();
+        shared.lock().execute(command).unwrap();
+        self.steps(2);
+    }
+
+    fn shapes(&self) -> usize {
+        self.harness.state().shared.lock().project.shapes().len()
+    }
+
+    /// Screen position of a point of the bed.
+    fn at(&self, x: f64, y: f64) -> Pos2 {
+        self.harness.state().state.bed_to_screen(x, y)
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.harness.hover_at(from);
+        self.steps(1);
+        self.harness.drag_at(from);
+        self.steps(1);
+        for i in 1..=5 {
+            self.harness.hover_at(from.lerp(to, i as f32 / 5.0));
+            self.steps(1);
+        }
+        self.harness.drop_at(to);
+        self.steps(2);
+    }
+
+    fn click(&mut self, at: Pos2) {
+        self.harness.hover_at(at);
+        self.steps(1);
+        for pressed in [true, false] {
+            self.harness.event(eframe::egui::Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            self.steps(1);
+        }
+        self.steps(1);
+    }
+
+    fn wait(&mut self, ready: impl Fn(&App) -> bool) {
+        let end = Instant::now() + Duration::from_secs(15);
+        while !ready(self.harness.state()) {
+            assert!(Instant::now() < end, "timeout");
+            std::thread::sleep(Duration::from_millis(5));
+            self.steps(1);
+        }
+        self.steps(2);
+    }
+
+    /// Lists and text fields must have a name for screen readers.
+    fn named(&self) {
+        use eframe::egui::accesskit::Role;
+        for role in [Role::ComboBox, Role::TextInput, Role::MultilineTextInput] {
+            for node in self.harness.query_all_by_role(role) {
+                let node = node.accesskit_node();
+                assert!(
+                    node.label().is_some_and(|l| !l.is_empty()),
+                    "{role:?} without a name at {:?}",
+                    node.raw_bounds()
+                );
+            }
+        }
+    }
+
+    /// Nothing may be cut by the sides of the window.
+    fn inside(&self, name: &str) {
+        use eframe::egui::accesskit::Role;
+        let width = f64::from(self.harness.ctx.content_rect().width());
+        for role in [
+            Role::ComboBox,
+            Role::Button,
+            Role::SpinButton,
+            Role::CheckBox,
+            Role::TextInput,
+        ] {
+            for node in self.harness.query_all_by_role(role) {
+                let r = node.rect();
+                assert!(
+                    r.left() >= 0.0 && f64::from(r.right()) <= width + 0.5,
+                    "{name}: {:?} at {r:?}",
+                    node.accesskit_node().label()
+                );
+            }
+        }
+    }
+
+    fn shot(&mut self, name: &str) {
+        self.named();
+        self.inside(name);
+        let Some(folder) = std::env::var_os("CUTBEAM_SHOTS") else {
+            return;
+        };
+        let picture = self.harness.render().unwrap();
+        picture
+            .save(PathBuf::from(folder).join(format!("{name}.png")))
+            .unwrap();
+    }
+
+    /// A drawing that uses every kind of shape and layer.
+    fn sample(&mut self) {
+        let text = |text: &str| {
+            ShapeKind::Text(TextShape {
+                spec: TextSpec {
+                    text: text.into(),
+                    height_mm: 12.0,
+                    bold: true,
+                    ..TextSpec::default()
+                },
+                outline: Default::default(),
+            })
+        };
+        let pixels = (0..80 * 60)
+            .map(|i| ((i % 80) * 3) as u8)
+            .collect::<Vec<u8>>();
+        let mut fill = cb_core::CutLayer::new(LayerId::Cut(1));
+        fill.mode = CutMode::Fill;
+        fill.interval_mm = 0.2;
+        fill.speed_mm_per_min = 6000.0;
+        let mut picture = fill.clone();
+        picture.id = LayerId::Cut(2);
+        picture.color = LayerId::Cut(2).default_color();
+        picture.name = "Photo".into();
+        picture.mode = CutMode::Image;
+        let star = ShapeKind::Polygon {
+            sides: 5,
+            radius: 22.0,
+            star_ratio: Some(0.5),
+        };
+        self.run(Command::Batch {
+            commands: vec![
+                Command::UpdateLayer { layer: fill },
+                Command::UpdateLayer { layer: picture },
+                Command::add(NewShape::rect(LayerId::DEFAULT, 20.0, 20.0, 120.0, 90.0)),
+                Command::add(NewShape::new(LayerId::Cut(1), text("CutBeam")).at(30.0, 80.0)),
+                Command::add(NewShape::new(LayerId::Cut(3), star).at(200.0, 60.0)),
+                Command::add_image(
+                    LayerId::Cut(2),
+                    ImageData::new(80, 60, 0.7, pixels).unwrap(),
+                    65.0,
+                    45.0,
+                ),
+                Command::add(NewShape::rect(LayerId::Guide1, 5.0, 5.0, 290.0, 190.0)),
+            ],
+        });
+    }
+}
+
+/// Every screen draws at the smallest and usual sizes, in both languages.
+#[test]
+fn every_screen_draws() {
+    for (name, size, lang) in [
+        ("fr", vec2(1360.0, 860.0), Lang::Fr),
+        ("en", vec2(1360.0, 860.0), Lang::En),
+        ("small", vec2(980.0, 620.0), Lang::Fr),
+        ("wide", vec2(1920.0, 1040.0), Lang::Fr),
+    ] {
+        let mut desk = Desk::new(name, size, lang);
+        desk.sample();
+        desk.shot(&format!("{name}-main"));
+        desk.ask(Action::SelectAll);
+        desk.shot(&format!("{name}-selection"));
+        for dialog in [
+            Dialog::Offset,
+            Dialog::GridArray,
+            Dialog::CircularArray,
+            Dialog::QrCode,
+            Dialog::MaterialTest,
+            Dialog::MachineAssistant,
+            Dialog::Bug,
+            Dialog::Review,
+            Dialog::About,
+        ] {
+            desk.ask(Action::Show(dialog));
+            assert!(
+                desk.harness.state().state.dialogs.is_open(dialog)
+                    || desk.harness.state().state.dialogs.is_open(Dialog::Bug)
+            );
+            desk.shot(&format!("{name}-{dialog:?}"));
+            desk.harness.key_press(Key::Escape);
+            desk.steps(3);
+            assert!(!desk.harness.state().state.dialogs.is_open(dialog));
+        }
+        for tab in [
+            SettingsTab::General,
+            SettingsTab::Canvas,
+            SettingsTab::Files,
+            SettingsTab::Machine,
+            SettingsTab::Shortcuts,
+            SettingsTab::Mcp,
+        ] {
+            desk.harness.state_mut().state.dialogs.settings_tab = tab;
+            desk.ask(Action::Show(Dialog::Settings));
+            desk.shot(&format!("{name}-settings-{tab:?}"));
+            desk.harness.key_press(Key::Escape);
+            desk.steps(2);
+        }
+        desk.ask(Action::Show(Dialog::Preview));
+        desk.wait(|app| !app.state.job_is_busy());
+        desk.shot(&format!("{name}-preview"));
+    }
+}
+
+#[test]
+fn panels_open_from_their_tabs() {
+    let mut desk = Desk::standard("panels");
+    desk.sample();
+    desk.harness
+        .state()
+        .shared
+        .lock()
+        .apply_profile("sculpfun-s30-ultra-22w")
+        .unwrap();
+    for (tab, inside) in [
+        ("Texte variable", "Pièce suivante"),
+        ("Pages", "Ajouter une page"),
+        ("Matériaux", "Garder ce calque"),
+        ("Déplacer", "Éteindre"),
+        ("Console", "Envoyer"),
+        ("Laser", "Cadrer"),
+    ] {
+        desk.harness.get_all_by_label(tab).next().unwrap().click();
+        desk.steps(3);
+        assert!(desk.harness.query_all_by_label(inside).count() > 0, "{tab}");
+        desk.shot(&format!("panel-{tab}"));
+    }
+}
+
+#[test]
+fn shapes_are_drawn_moved_and_undone_with_the_mouse() {
+    let mut desk = Desk::standard("mouse");
+    desk.harness.key_press(Key::R);
+    desk.steps(2);
+    let (a, b) = (desk.at(50.0, 50.0), desk.at(90.0, 80.0));
+    desk.drag(a, b);
+    assert_eq!(desk.shapes(), 1);
+    let bounds = |desk: &Desk| {
+        desk.harness
+            .state()
+            .shared
+            .lock()
+            .project
+            .bounds(&[])
+            .unwrap()
+    };
+    let drawn = bounds(&desk);
+    assert!((drawn.width() - 40.0).abs() < 1.0 && (drawn.height() - 30.0).abs() < 1.0);
+
+    desk.ask(Action::Tool(Tool::Select));
+    let (a, b) = (desk.at(70.0, 65.0), desk.at(170.0, 125.0));
+    desk.drag(a, b);
+    let moved = bounds(&desk);
+    assert!(
+        (moved.center().x - drawn.center().x - 100.0).abs() < 4.0,
+        "{moved:?}"
+    );
+    assert!((moved.width() - drawn.width()).abs() < 1e-6);
+
+    // Handle of the top right corner, ratio kept.
+    let corner = desk.at(moved.x1, moved.y1);
+    let away = desk.at(moved.x1 + 40.0, moved.y1 + 30.0);
+    desk.drag(corner, away);
+    let bigger = bounds(&desk);
+    assert!(bigger.width() > moved.width() + 20.0);
+    let ratio = |r: cb_core::kurbo::Rect| r.width() / r.height();
+    assert!((ratio(bigger) - ratio(moved)).abs() < 1e-6);
+
+    for _ in 0..3 {
+        desk.harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        desk.steps(2);
+    }
+    assert_eq!(desk.shapes(), 0);
+    desk.harness.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    desk.steps(2);
+    assert_eq!(bounds(&desk), drawn);
+}
+
+#[test]
+fn lines_and_nodes() {
+    let mut desk = Desk::standard("lines");
+    desk.ask(Action::Tool(Tool::Lines));
+    for (x, y) in [(40.0, 40.0), (100.0, 40.0), (100.0, 90.0)] {
+        let p = desk.at(x, y);
+        desk.click(p);
+    }
+    let start = desk.at(40.0, 40.0);
+    desk.click(start);
+    assert_eq!(desk.shapes(), 1);
+    desk.ask(Action::Tool(Tool::Nodes));
+    let (a, b) = (desk.at(100.0, 90.0), desk.at(130.0, 120.0));
+    desk.drag(a, b);
+    let area = {
+        let w = desk.harness.state().shared.clone();
+        let w = w.lock();
+        w.project.shapes()[0].region().area()
+    };
+    // Triangle (40,40) (100,40) (130,120).
+    assert!((area - 2400.0).abs() < 100.0, "{area}");
+    desk.shot("nodes");
+    desk.harness.key_press(Key::Delete);
+    desk.steps(2);
+    assert_eq!(desk.shapes(), 1, "only the point goes");
+}
+
+#[test]
+fn copy_paste_group_and_text() {
+    let mut desk = Desk::standard("edit");
+    desk.ask(Action::Tool(Tool::Text));
+    let p = desk.at(50.0, 100.0);
+    desk.click(p);
+    desk.steps(3);
+    assert_eq!(desk.shapes(), 1);
+    assert!(
+        desk.harness
+            .state()
+            .state
+            .dialogs
+            .is_open(Dialog::TextEditor)
+    );
+    desk.shot("text-editor");
+    desk.harness.get_by_label("Terminé").click();
+    desk.steps(3);
+    for (action, count) in [
+        (Action::Copy, 1),
+        (Action::Paste, 2),
+        (Action::Duplicate, 3),
+        (Action::SelectAll, 3),
+        (Action::Group, 1),
+        (Action::Ungroup, 3),
+        (Action::Delete, 0),
+        (Action::Undo, 3),
+    ] {
+        desk.ask(action);
+        assert_eq!(desk.shapes(), count, "{action:?}");
+    }
+}
+
+#[test]
+fn a_job_runs_on_the_simulated_machine() {
+    let mut desk = Desk::standard("job");
+    desk.run(Command::add(NewShape::rect(
+        LayerId::DEFAULT,
+        2.0,
+        2.0,
+        4.0,
+        4.0,
+    )));
+    desk.harness.get_by_label("Simuler").click();
+    desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    desk.harness.get_by_label("Démarrer").click();
+    desk.wait(|app| app.state.dialogs.ready.is_some());
+    desk.shot("start");
+    assert_eq!(
+        *desk.harness.state().shared.lock().controller.state(),
+        ControllerState::Idle
+    );
+    // The question has its own button, on top.
+    desk.harness
+        .get_all_by_label("Démarrer")
+        .last()
+        .unwrap()
+        .click();
+    desk.wait(|app| app.shared.lock().controller.finished_jobs() == 1);
+    desk.shot("finished");
+}
+
+#[test]
+fn unsaved_work_is_protected() {
+    let mut desk = Desk::standard("unsaved");
+    desk.sample();
+    desk.ask(Action::New);
+    assert_eq!(desk.shapes(), 5);
+    desk.shot("unsaved");
+    desk.harness.get_by_label("Annuler").click();
+    desk.steps(3);
+    assert_eq!(desk.shapes(), 5);
+    desk.ask(Action::New);
+    desk.harness.get_by_label("Ne pas enregistrer").click();
+    desk.steps(4);
+    assert_eq!(desk.shapes(), 0);
+}
+
+#[test]
+fn the_mcp_button_starts_a_protected_server() {
+    let mut desk = Desk::standard("mcp");
+    // A port that is free now.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    desk.harness.state_mut().state.settings.mcp.port = port;
+    desk.harness.get_by_label("MCP OFF").click();
+    desk.steps(4);
+    assert!(desk.harness.query_by_label("MCP ON").is_some());
+    let app = desk.harness.state();
+    assert!(!app.state.settings.mcp.token.is_empty());
+    assert!(!app.state.mcp.server.permissions().laser);
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+    desk.harness.get_by_label("MCP ON").click();
+    desk.steps(4);
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+}
+
+#[test]
+fn files_dropped_on_the_window_are_imported() {
+    let mut desk = Desk::standard("import");
+    let path = desk.folder.join("drawing.svg");
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="30mm"><rect width="20" height="20" stroke="#f00" fill="none"/></svg>"##;
+    std::fs::write(&path, svg).unwrap();
+    desk.harness.state_mut().import_path(&path);
+    desk.steps(3);
+    assert_eq!(desk.shapes(), 1);
+    assert_eq!(desk.harness.state().state.selection.len(), 1);
+    desk.harness
+        .state_mut()
+        .import_path(&path.with_extension("pdf"));
+    desk.steps(3);
+    assert_eq!(desk.shapes(), 1);
+    assert_eq!(desk.harness.state().state.toasts.len(), 1);
+}

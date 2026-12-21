@@ -1,31 +1,68 @@
 # CutBeam
 
-CutBeam is a desktop program for laser engraving and laser cutting, written in Rust. It is under construction. Today the repository holds the core library only: there is no window to open and nothing talks to a machine yet.
+CutBeam is a desktop program for laser engraving and laser cutting. You draw or import a design, give each colour its speed and power, check the result in a preview, then send it to the machine. The interface is in French and English.
 
-## What works
+It is written in Rust and free to use, change and share.
 
-`cb-core` has the project model, with 24 cut layers, two guide layers and pages. It handles rectangles, ellipses, polygons, paths, text, pictures and QR codes, and it can weld, subtract, intersect, offset and repeat shapes.
+This is version 0.1. The test suite runs whole jobs on a simulated controller, but no real machine has been tried yet. If you connect one, start with **Frame** (laser off), then a scrap piece at low power.
 
-Every edit is a command that can be saved as JSON and undone. Undo restores the previous state exactly.
+## Before you burn anything
 
-## What comes next
+A laser can blind you and start a fire. Wear goggles made for the wavelength of your laser, keep the room ventilated and an extinguisher within reach, and stay next to the machine until it stops. Never laser PVC or vinyl: they give off chlorine.
 
-1. `cb-io`: `.cutbeam` files, SVG, DXF and pictures
-2. `cb-cam`: toolpaths and G-code
-3. `cb-controller`: machine profiles, serial link and a simulator
-4. `cb-mcp`: a local server for AI agents, with laser control off by default
-5. `cb-ui`: the desktop application
+## What it does
+
+- Draws lines, rectangles, ellipses, polygons, stars, text and QR codes, with node editing, tabs, offsets, welding, subtraction and arrays.
+- Opens SVG, DXF, PNG, JPG and BMP files. Exports SVG, DXF and G-code.
+- Has 24 cut layers and two guide layers that never reach the laser.
+- Follows outlines, fills areas in sweeps or rings, and engraves photos with five kinds of dithering. Kerf compensation keeps parts at their drawn size.
+- Plays the job in a preview, with the estimated time.
+- Talks to GRBL, grblHAL, FluidNC and Marlin controllers over USB serial, and includes a simulator so you can try everything without a machine.
+- Prints serial numbers, dates and CSV columns in texts.
+
+Projects are saved as `.cutbeam` files, which are plain JSON.
+
+## Machines
+
+The list holds 53 profiles for Sculpfun, xTool, Atomstack, Ortur, Creality, TwoTrees, Longer and Elegoo machines, plus generic diode and CO2 ones. Each profile says where its numbers come from: the maker, a review, or an estimate that you should check. The material settings are starting points. Run a material test on your own machine before trusting them.
+
+The xTool S1 and F1 and the Sculpfun G9 use their maker's own connection. Their profiles help you prepare a job, but CutBeam may not be able to drive them.
+
+Machine brands belong to their owners. CutBeam is not affiliated with any maker.
 
 ## Build
 
-You need Rust 1.92 or later.
+You need Rust 1.92 or later. On Linux, also install the development packages for `libudev`, `openssl` and GTK 3.
 
 ```
-cargo test --workspace
+cargo run --release
 ```
 
-Lengths are in millimetres, and Y points up.
+## AI agents
+
+CutBeam has a server for the Model Context Protocol, so an AI agent can read the open project, draw, change layers and export G-code. It is off by default. Turn it on in **Settings > MCP server**, then copy the configuration from the same page.
+
+The server listens on `127.0.0.1` only and asks for a token. Editing is a separate permission. Moving the head or firing the laser is another one, and it stays blocked until you allow it. Whatever an agent draws can be undone.
+
+An agent can also start CutBeam without a window:
+
+```
+cutbeam --mcp --allow-edit my-project.cutbeam
+```
+
+## Code
+
+| Crate | Role |
+|---|---|
+| `cb-core` | project, layers, shapes and undoable commands |
+| `cb-io` | `.cutbeam`, SVG, DXF, pictures and dithering |
+| `cb-cam` | toolpaths, time estimate and G-code |
+| `cb-controller` | machine profiles, serial link and simulator |
+| `cb-mcp` | server for AI agents |
+| `cb-ui` | the application |
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to test a change and add a machine.
 
 ## License
 
-MIT or Apache-2.0, as you prefer. See [LICENSE](LICENSE).
+MIT or Apache-2.0, as you prefer. See [LICENSE](LICENSE). The serial port library, `serialport`, is under MPL-2.0.

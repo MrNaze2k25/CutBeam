@@ -3,6 +3,10 @@
 use crate::geom::{FillRule, Region, flatten, polylines_to_bezpath};
 use kurbo::{Affine, BezPath, Point, Shape as _};
 use serde::{Deserialize, Serialize};
+use skrifa::attribute::Style;
+use skrifa::instance::{LocationRef, Size};
+use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::{FontRef, MetadataProvider};
 use std::sync::OnceLock;
 
 const MAX_CHARS: usize = 5000;
@@ -187,8 +191,8 @@ impl FontBook {
         let bad_font = || TextError::BadFont(spec.font_family.clone());
         self.db
             .with_face_data(id, |data, index| {
-                ttf_parser::Face::parse(data, index)
-                    .map(|face| layout(&face, spec, text))
+                FontRef::from_index(data, index)
+                    .map(|font| layout(&font, spec, text))
                     .map_err(|_| bad_font())
             })
             .ok_or_else(bad_font)?
@@ -200,7 +204,7 @@ struct Pen {
     place: Affine,
 }
 
-impl ttf_parser::OutlineBuilder for Pen {
+impl OutlinePen for Pen {
     fn move_to(&mut self, x: f32, y: f32) {
         self.path.move_to(self.place * pt(x, y));
     }
@@ -227,15 +231,18 @@ fn pt(x: f32, y: f32) -> Point {
     Point::new(f64::from(x), f64::from(y))
 }
 
-fn layout(face: &ttf_parser::Face<'_>, spec: &TextSpec, text: &str) -> BezPath {
-    let em = f64::from(face.units_per_em());
-    let cap = face
-        .capital_height()
-        .filter(|h| *h > 0)
-        .map_or(em * 0.7, f64::from);
+fn layout(font: &FontRef<'_>, spec: &TextSpec, text: &str) -> BezPath {
+    let place = LocationRef::default();
+    let metrics = font.metrics(Size::unscaled(), place);
+    let widths = font.glyph_metrics(Size::unscaled(), place);
+    let outlines = font.outline_glyphs();
+    let letters = font.charmap();
+    let cap = metrics
+        .cap_height
+        .filter(|h| *h > 0.0)
+        .map_or(f64::from(metrics.units_per_em) * 0.7, f64::from);
     let scale = spec.height_mm / cap;
-    let leading =
-        f64::from(face.ascender()) - f64::from(face.descender()) + f64::from(face.line_gap());
+    let leading = f64::from(metrics.ascent - metrics.descent + metrics.leading);
     let line_step = leading * scale + spec.line_spacing_mm;
     let text = if spec.uppercase {
         text.to_uppercase()
@@ -250,7 +257,7 @@ fn layout(face: &ttf_parser::Face<'_>, spec: &TextSpec, text: &str) -> BezPath {
         AlignY::Baseline => 0.0,
     };
     // Lean the letters when the family has no italic face.
-    let slant = if spec.italic && !face.is_italic() {
+    let slant = if spec.italic && font.attributes().style == Style::Normal {
         Affine::new([1.0, 0.0, 0.2, 1.0, 0.0, 0.0])
     } else {
         Affine::IDENTITY
@@ -263,10 +270,14 @@ fn layout(face: &ttf_parser::Face<'_>, spec: &TextSpec, text: &str) -> BezPath {
         };
         let mut x = 0.0;
         for ch in line.chars() {
-            let glyph = face.glyph_index(ch).unwrap_or_default();
+            let glyph = letters.map(ch).unwrap_or_default();
             pen.place = Affine::translate((x, 0.0)) * Affine::scale(scale) * slant;
-            face.outline_glyph(glyph, &mut pen);
-            let advance = face.glyph_hor_advance(glyph).unwrap_or_default();
+            if let Some(outline) = outlines.get(glyph) {
+                let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+                // A damaged letter is left out; the others still show.
+                let _ = outline.draw(settings, &mut pen);
+            }
+            let advance = widths.advance_width(glyph).unwrap_or_default();
             x += f64::from(advance) * scale + spec.letter_spacing_mm;
         }
         let width = (x - spec.letter_spacing_mm).max(0.0);
