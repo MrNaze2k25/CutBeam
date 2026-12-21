@@ -217,8 +217,18 @@ impl AppSettings {
 #[derive(Debug, Clone)]
 pub struct Folder(PathBuf);
 
+/// File next to the program that makes it keep its data there.
+pub const PORTABLE_MARK: &str = "portable.txt";
+
 impl Folder {
+    /// The user's settings folder, or `data` beside a portable program.
     pub fn standard() -> Self {
+        let beside = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_owned));
+        if let Some(folder) = beside.and_then(|dir| Self::portable(&dir)) {
+            return folder;
+        }
         let from = |name: &str| std::env::var_os(name).map(PathBuf::from);
         let base = if cfg!(windows) {
             from("APPDATA")
@@ -228,6 +238,13 @@ impl Folder {
             from("XDG_CONFIG_HOME").or_else(|| from("HOME").map(|h| h.join(".config")))
         };
         Self::at(&base.unwrap_or_else(std::env::temp_dir).join("CutBeam"))
+    }
+
+    fn portable(program_dir: &Path) -> Option<Self> {
+        program_dir
+            .join(PORTABLE_MARK)
+            .exists()
+            .then(|| Self::at(&program_dir.join("data")))
     }
 
     pub fn at(path: &Path) -> Self {
@@ -269,6 +286,16 @@ mod tests {
         std::fs::write(folder.file("settings.json"), "{broken").unwrap();
         assert_eq!(AppSettings::load(&folder).lang, Lang::Fr);
         std::fs::remove_dir_all(folder.path()).unwrap();
+    }
+
+    #[test]
+    fn a_portable_program_keeps_its_data_beside_it() {
+        let dir = std::env::temp_dir().join(format!("cutbeam-port-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(Folder::portable(&dir).is_none());
+        std::fs::write(dir.join(PORTABLE_MARK), "").unwrap();
+        assert_eq!(Folder::portable(&dir).unwrap().path(), dir.join("data"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

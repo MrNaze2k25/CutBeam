@@ -30,6 +30,15 @@ The xTool S1 and F1 and the Sculpfun G9 use their maker's own connection. Their 
 
 Machine brands belong to their owners. CutBeam is not affiliated with any maker.
 
+## Install on Windows
+
+There are two downloads:
+
+- `CutBeam-0.1.0-setup.exe` installs the program for you only, without administrator rights. It adds a Start menu entry and can open `.cutbeam` files. Remove it from the Windows settings, like any other program. Your projects are never deleted.
+- `CutBeam-0.1.0-portable.zip` needs no installation. Unzip it anywhere, a USB stick for example. Settings stay in the `data` folder next to the program.
+
+The files are not signed, so Windows may show a warning the first time. Compare the download with `SHA256SUMS.txt` before you choose to run it anyway.
+
 ## Build
 
 You need Rust 1.92 or later. On Linux, also install the development packages for `libudev`, `openssl` and GTK 3.
@@ -60,6 +69,8 @@ cutbeam --mcp --allow-edit my-project.cutbeam
 | `cb-controller` | machine profiles, serial link and simulator |
 | `cb-mcp` | server for AI agents |
 | `cb-ui` | the application |
+| `cb-brand` | colours and logo |
+| `cb-deploy` | Windows installer and packaging |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how to test a change and add a machine.
 

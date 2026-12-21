@@ -41,7 +41,7 @@ fn items(ui: &mut Ui, state: &mut State, groups: &[&[Action]]) {
 pub fn menu(ui: &mut Ui, state: &mut State) {
     egui::MenuBar::new().ui(ui, |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-        crate::icons::paint_logo(ui.painter(), rect);
+        cb_brand::logo::paint_logo(ui.painter(), rect);
         use Action as A;
         let menus: [(&str, &str, &[&[Action]]); 8] = [
             (

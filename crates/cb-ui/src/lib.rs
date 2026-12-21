@@ -42,7 +42,7 @@ pub fn run_window(file: Option<PathBuf>) -> Result<()> {
             .with_app_id("cutbeam")
             .with_inner_size([1360.0, 860.0])
             .with_min_inner_size([980.0, 620.0])
-            .with_icon(icons::logo_pixels(128)),
+            .with_icon(cb_brand::logo::logo_pixels(128)),
         ..Default::default()
     };
     eframe::run_native(

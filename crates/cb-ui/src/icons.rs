@@ -2,7 +2,7 @@
 
 use crate::theme;
 use eframe::egui::{
-    self, Color32, Painter, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    Color32, Painter, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
     WidgetInfo, vec2,
 };
 
@@ -675,81 +675,5 @@ impl<'a> IconButton<'a> {
             paint(ui.painter(), area, self.icon, ink, accent);
         }
         response.on_hover_text(self.label)
-    }
-}
-
-/// The CutBeam sign, a ring opened by a beam that reaches its center.
-mod sign {
-    pub const CENTER: (f32, f32) = (0.44, 0.56);
-    pub const RADIUS: f32 = 0.32;
-    pub const WIDTH: f32 = 0.13;
-    /// Far end of the beam.
-    pub const SOURCE: (f32, f32) = (0.95, 0.05);
-    pub const BEAM: f32 = 0.11;
-    /// Half of the opening, in degrees, around the beam.
-    pub const OPENING: f32 = 34.0;
-}
-
-pub fn paint_logo(painter: &Painter, rect: Rect) {
-    let size = rect.width();
-    let at = |x: f32, y: f32| rect.min + vec2(x, y) * size;
-    let (x, y) = sign::CENTER;
-    let ring: Vec<Pos2> = (0..=40)
-        .map(|i| {
-            let from = -45.0 + sign::OPENING;
-            let turn = (360.0 - 2.0 * sign::OPENING) * i as f32 / 40.0;
-            let a = (from + turn).to_radians();
-            at(x + sign::RADIUS * a.cos(), y + sign::RADIUS * a.sin())
-        })
-        .collect();
-    painter.line(ring, Stroke::new(sign::WIDTH * size, theme::TEXT));
-    let beam = Stroke::new(sign::BEAM * size, theme::CYAN_BRIGHT);
-    let (sx, sy) = sign::SOURCE;
-    painter.line_segment([at(sx, sy), at(x, y)], beam);
-    painter.circle_filled(at(x, y), sign::BEAM * size * 0.9, theme::CYAN_BRIGHT);
-}
-
-/// The same sign as pixels, for the window and the task bar.
-pub fn logo_pixels(size: u32) -> egui::IconData {
-    let center = vec2(sign::CENTER.0, sign::CENTER.1);
-    let source = vec2(sign::SOURCE.0, sign::SOURCE.1);
-    let color = |x: f32, y: f32| {
-        let p = vec2(x, y);
-        let from_center = p - center;
-        let beam = source - center;
-        let t = (from_center.dot(beam) / beam.length_sq()).clamp(0.0, 1.0);
-        let on_beam = (from_center - beam * t).length() < sign::BEAM / 2.0;
-        let on_ring = (from_center.length() - sign::RADIUS).abs() < sign::WIDTH / 2.0;
-        let away = (from_center.angle() - beam.angle()).to_degrees().abs();
-        let away = away.min(360.0 - away);
-        if on_beam || from_center.length() < sign::BEAM * 0.9 {
-            theme::CYAN_BRIGHT
-        } else if on_ring && away > sign::OPENING {
-            theme::TEXT
-        } else {
-            theme::BACKGROUND
-        }
-    };
-    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
-    for row in 0..size {
-        for column in 0..size {
-            // Nine samples per pixel smooth the edges.
-            let mut sum = [0u32; 3];
-            for i in 0..9 {
-                let part = |cell: u32, n: u32| (cell as f32 + (n as f32 + 0.5) / 3.0) / size as f32;
-                let c = color(part(column, i % 3), part(row, i / 3));
-                for (s, v) in sum.iter_mut().zip([c.r(), c.g(), c.b()]) {
-                    *s += u32::from(v);
-                }
-            }
-            // An average of bytes is a byte.
-            rgba.extend(sum.map(|s| (s / 9) as u8));
-            rgba.push(255);
-        }
-    }
-    egui::IconData {
-        rgba,
-        width: size,
-        height: size,
     }
 }

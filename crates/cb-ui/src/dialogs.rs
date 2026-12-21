@@ -918,7 +918,7 @@ fn about(ui: &mut Ui, state: &State) {
     let lang = state.lang();
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
-        crate::icons::paint_logo(ui.painter(), rect);
+        cb_brand::logo::paint_logo(ui.painter(), rect);
         ui.vertical(|ui| {
             ui.heading("CutBeam");
             ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));

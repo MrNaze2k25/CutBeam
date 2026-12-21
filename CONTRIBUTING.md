@@ -28,6 +28,16 @@ CUTBEAM_SHOTS=some/folder cargo test -p cb-ui --test window -- --test-threads=1
 
 Edit `assets/profiles/machines_presets.json`. Set `confidence` to `vendor` when the maker publishes the numbers, `reported` when they come from a review or an owner, and `estimated` otherwise. In your pull request, link the page where you found them. If you own the machine, the answer to `$$` is the best source.
 
+## Making a release
+
+On Windows, this command writes the installer, the portable archive and their checksums in `dist`:
+
+```
+cargo run -p cb-deploy --bin package
+```
+
+After a change of the logo, first run `cargo run -p cb-brand --example make_icon`.
+
 ## Origin of the code
 
 Send only code, icons and texts that you wrote or that have a compatible license. Do not use anything taken from closed software: no decompiled code, no private file formats, no copied icons.

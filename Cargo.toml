@@ -12,6 +12,7 @@ authors = ["The CutBeam contributors"]
 publish = false
 
 [workspace.dependencies]
+cb-brand = { path = "crates/cb-brand" }
 cb-core = { path = "crates/cb-core" }
 cb-io = { path = "crates/cb-io" }
 cb-cam = { path = "crates/cb-cam" }
@@ -31,6 +32,7 @@ qrcode = { version = "0.15", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 usvg = "0.51"
 serialport = { version = "4", default-features = false }
+winresource = { version = "0.1", default-features = false }
 ureq = { version = "3", default-features = false, features = ["gzip", "native-tls-no-default"] }
 
 [workspace.lints.rust]

@@ -1,0 +1,47 @@
+[package]
+name = "cb-deploy"
+description = "Windows installer of CutBeam, and the tool that builds the downloads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# Windows asks for administrator rights when a program without a manifest has
+# "setup" in its name. The manifest is only linked into the real program, so
+# this binary has no test version; the tests are on the library.
+[[bin]]
+name = "cutbeam-setup"
+path = "src/main.rs"
+test = false
+
+[[bin]]
+name = "package"
+path = "src/bin/package.rs"
+test = false
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+thiserror.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+cb-brand.workspace = true
+eframe = "0.38"
+rfd = "0.18"
+self-replace = "1"
+winreg = "0.56"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu"] }
+image.workspace = true
