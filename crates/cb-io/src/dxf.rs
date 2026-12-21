@@ -36,7 +36,10 @@ impl<'a> Entity<'a> {
     }
 
     fn num(&self, code: i32) -> Option<f64> {
-        self.text(code)?.parse().ok().filter(|v: &f64| v.is_finite())
+        self.text(code)?
+            .parse()
+            .ok()
+            .filter(|v: &f64| v.is_finite())
     }
 
     fn num_or(&self, code: i32, default: f64) -> f64 {
@@ -426,7 +429,14 @@ fn spline(entity: &Entity<'_>) -> Option<BezPath> {
     }
     let weight = |i: usize| weights.get(i).copied().filter(|w| *w > 0.0).unwrap_or(1.0);
     let mut path = BezPath::new();
-    path.move_to(spline_point(degree, &knots, &control, &weight, degree, knots[degree]));
+    path.move_to(spline_point(
+        degree,
+        &knots,
+        &control,
+        &weight,
+        degree,
+        knots[degree],
+    ));
     for span in degree..control.len() {
         let (a, b) = (knots[span], knots[span + 1]);
         if b - a < 1e-12 {
@@ -532,7 +542,10 @@ fn ends(path: &BezPath) -> Option<(Point, Point)> {
 
 fn cell(p: Point) -> (i64, i64) {
     // Saturating conversion: far away points only make a poor hash.
-    ((p.x / JOIN_MM).round() as i64, (p.y / JOIN_MM).round() as i64)
+    (
+        (p.x / JOIN_MM).round() as i64,
+        (p.y / JOIN_MM).round() as i64,
+    )
 }
 
 fn chain(mut pieces: Vec<Option<BezPath>>) -> Vec<BezPath> {
@@ -688,7 +701,11 @@ mod tests {
         // A cubic spline with 4 points is a Bezier curve.
         let spline = "0\nSPLINE\n70\n8\n71\n3\n40\n0\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n40\n1\n10\n0\n20\n0\n10\n0\n20\n10\n10\n10\n20\n10\n10\n10\n20\n0\n";
         let out = import(&file(spline)).unwrap();
-        assert!((lengths(&out)[0] - 20.0).abs() < 0.05, "{:?}", lengths(&out));
+        assert!(
+            (lengths(&out)[0] - 20.0).abs() < 0.05,
+            "{:?}",
+            lengths(&out)
+        );
     }
 
     #[test]
@@ -704,7 +721,12 @@ mod tests {
 
     #[test]
     fn broken_files_are_errors() {
-        for bad in [&b""[..], b"hello", b"AutoCAD Binary DXF\r\n", b"0\nSECTION\n2"] {
+        for bad in [
+            &b""[..],
+            b"hello",
+            b"AutoCAD Binary DXF\r\n",
+            b"0\nSECTION\n2",
+        ] {
             assert!(import(bad).is_err());
         }
         // A block that contains itself.

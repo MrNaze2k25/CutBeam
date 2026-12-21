@@ -98,7 +98,10 @@ impl Reader {
                 r.burnt.push((before, after, r.s));
             }
         }
-        assert!(!r.on && r.s == 0.0, "the program must end with the laser off");
+        assert!(
+            !r.on && r.s == 0.0,
+            "the program must end with the laser off"
+        );
         r
     }
 
@@ -167,7 +170,10 @@ fn kerf_grows_parts_and_shrinks_holes() {
         .map(|m| Rect::from_points(m.ends().0, m.ends().1))
         .reduce(|a, b| a.union(b))
         .unwrap();
-    assert!(same_box(hole, Rect::new(20.1, 20.1, 29.9, 29.9), 0.01), "{hole:?}");
+    assert!(
+        same_box(hole, Rect::new(20.1, 20.1, 29.9, 29.9), 0.01),
+        "{hole:?}"
+    );
 }
 
 #[test]
@@ -302,7 +308,11 @@ fn picture_power_follows_the_gray_level() {
     levels.sort_by(f64::total_cmp);
     levels.dedup();
     assert_eq!(levels, [349.0, 600.0]);
-    assert!(same_box(read.bounds(), Rect::new(40.0, 47.75, 60.0, 52.25), 0.01));
+    assert!(same_box(
+        read.bounds(),
+        Rect::new(40.0, 47.75, 60.0, 52.25),
+        0.01
+    ));
 }
 
 #[test]
@@ -313,7 +323,10 @@ fn turned_pictures_stay_in_place() {
     let turn = Affine::rotate_about(std::f64::consts::FRAC_PI_2, Point::new(100.0, 100.0));
     job.run(Command::transform(vec![id], turn));
     let burnt = job.toolpath().burn_bounds().unwrap();
-    assert!(same_box(burnt, Rect::new(95.0, 90.0, 105.0, 110.0), 0.15), "{burnt:?}");
+    assert!(
+        same_box(burnt, Rect::new(95.0, 90.0, 105.0, 110.0), 0.15),
+        "{burnt:?}"
+    );
 }
 
 #[test]
@@ -383,7 +396,11 @@ fn current_position_puts_the_anchor_at_zero() {
     let toolpath = generate_toolpath(&job.project, &options).unwrap();
     let gcode = to_gcode(&toolpath, &options).unwrap();
     assert!(gcode.contains("G92 X0 Y0") && gcode.trim_end().ends_with("G92.1"));
-    assert!(same_box(Reader::run(&gcode).bounds(), Rect::new(0.0, -10.0, 20.0, 0.0), 1e-6));
+    assert!(same_box(
+        Reader::run(&gcode).bounds(),
+        Rect::new(0.0, -10.0, 20.0, 0.0),
+        1e-6
+    ));
 }
 
 #[test]
@@ -404,7 +421,11 @@ fn selection_only() {
         ..job.options()
     };
     let toolpath = generate_toolpath(&job.project, &options).unwrap();
-    assert!(close(JobStats::compute(&toolpath, &options).cut_distance_mm, 40.0, 1e-9));
+    assert!(close(
+        JobStats::compute(&toolpath, &options).cut_distance_mm,
+        40.0,
+        1e-9
+    ));
 }
 
 #[test]
@@ -438,10 +459,11 @@ fn material_test_uses_every_setting() {
     let read = Reader::run(&to_gcode(&toolpath, &options).unwrap());
     assert!(close(read.burnt_length, 25.0 * 32.0, 1e-3));
     let (w, h) = test.size();
-    assert!(same_box(read.bounds(), Rect::new(10.0, 10.0, 10.0 + w, 10.0 + h), 1e-3));
-    let bad = MaterialTest {
-        columns: 0,
-        ..test
-    };
+    assert!(same_box(
+        read.bounds(),
+        Rect::new(10.0, 10.0, 10.0 + w, 10.0 + h),
+        1e-3
+    ));
+    let bad = MaterialTest { columns: 0, ..test };
     assert!(bad.toolpath(0.0, 0.0, &options).is_err());
 }

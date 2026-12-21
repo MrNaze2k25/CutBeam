@@ -134,7 +134,10 @@ mod tests {
             ] {
                 let out = dither(&pixels, 100, 100, mode);
                 let mean = out.iter().map(|p| f64::from(*p)).sum::<f64>() / 10_000.0;
-                assert!((mean - f64::from(level)).abs() < 6.0, "{mode:?} {level} {mean}");
+                assert!(
+                    (mean - f64::from(level)).abs() < 6.0,
+                    "{mode:?} {level} {mean}"
+                );
             }
         }
     }

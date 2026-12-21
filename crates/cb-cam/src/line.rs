@@ -97,7 +97,7 @@ fn shift(contour: Contour, distance: f64) -> Vec<Contour> {
     if !contour.line.closed {
         return vec![contour];
     }
-    let outwards = contour.depth % 2 == 0;
+    let outwards = contour.depth.is_multiple_of(2);
     let region = Region::from_polylines(std::slice::from_ref(&contour.line), FillRule::EvenOdd)
         .offset(if outwards { distance } else { -distance }, Join::Round);
     let tabs: Vec<Point> = contour

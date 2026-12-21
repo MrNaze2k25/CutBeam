@@ -91,7 +91,8 @@ impl Grid<'_> {
     fn sample(&self, columns: usize, rows: usize) -> Vec<u8> {
         let pixels_per_dot = {
             let px = self.image.width_mm / f64::from(self.image.width_px);
-            let along = self.to_picture * Point::new(self.dot.0, 0.0) - self.to_picture * Point::ZERO;
+            let along =
+                self.to_picture * Point::new(self.dot.0, 0.0) - self.to_picture * Point::ZERO;
             along.hypot() / px
         };
         let probes = pixels_per_dot.ceil().clamp(1.0, 8.0) as u32;

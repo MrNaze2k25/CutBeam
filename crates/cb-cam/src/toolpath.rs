@@ -173,17 +173,12 @@ struct LayerWork<'a> {
 
 /// Turns the active page into moves. Guide layers and layers without output
 /// are left out.
-pub fn generate_toolpath(
-    project: &Project,
-    options: &JobOptions,
-) -> Result<Toolpath, CamError> {
+pub fn generate_toolpath(project: &Project, options: &JobOptions) -> Result<Toolpath, CamError> {
     options.validate()?;
-    let shapes = project.shapes().iter().filter(|s| {
-        options
-            .only
-            .as_ref()
-            .is_none_or(|ids| ids.contains(&s.id))
-    });
+    let shapes = project
+        .shapes()
+        .iter()
+        .filter(|s| options.only.as_ref().is_none_or(|ids| ids.contains(&s.id)));
     let mut works: Vec<LayerWork<'_>> = project
         .layers
         .iter()
@@ -216,10 +211,7 @@ pub fn generate_toolpath(
     finish(toolpath, options)
 }
 
-pub(crate) fn finish(
-    mut toolpath: Toolpath,
-    options: &JobOptions,
-) -> Result<Toolpath, CamError> {
+pub(crate) fn finish(mut toolpath: Toolpath, options: &JobOptions) -> Result<Toolpath, CamError> {
     let Some(work) = toolpath.work_bounds() else {
         return Err(CamError::NothingToBurn);
     };

@@ -1,0 +1,19 @@
+[package]
+name = "cb-mcp"
+description = "CutBeam server for the Model Context Protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+cb-cam.workspace = true
+cb-controller.workspace = true
+cb-core.workspace = true
+cb-io.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -84,7 +84,11 @@ impl MaterialTest {
 
     fn layer(&self, power: f64, speed: f64) -> Result<CutLayer, CamError> {
         let mut layer = CutLayer::new(LayerId::DEFAULT);
-        layer.mode = if self.cut { CutMode::Line } else { CutMode::Fill };
+        layer.mode = if self.cut {
+            CutMode::Line
+        } else {
+            CutMode::Fill
+        };
         layer.max_power_pct = power;
         layer.speed_mm_per_min = speed;
         layer.interval_mm = self.interval_mm;

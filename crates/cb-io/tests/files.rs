@@ -110,10 +110,18 @@ fn svg_units_and_colours() {
     let out = svg::import(text.as_bytes()).unwrap();
     assert_eq!(out.shapes.len(), 2);
     // The top of the page has the largest Y.
-    assert!(close(out.bounds().unwrap(), Rect::new(0.0, 0.0, 10.0, 50.0)));
+    assert!(close(
+        out.bounds().unwrap(),
+        Rect::new(0.0, 0.0, 10.0, 50.0)
+    ));
     assert_ne!(out.shapes[0].layer, out.shapes[1].layer);
     assert_eq!(out.filled_layers, [out.shapes[1].layer]);
-    for bad in ["", "<svg", "<html/>", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"] {
+    for bad in [
+        "",
+        "<svg",
+        "<html/>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    ] {
         assert!(svg::import(bad.as_bytes()).is_err());
     }
 }

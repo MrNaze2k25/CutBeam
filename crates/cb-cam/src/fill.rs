@@ -72,9 +72,11 @@ fn sweep_at(
     for (row, mut xs) in crossings.into_iter().enumerate() {
         xs.sort_by(f64::total_cmp);
         let spans: Vec<Span> = xs
-            .chunks_exact(2)
-            .filter(|c| c[1] - c[0] > 1e-4)
-            .map(|c| (c[0], c[1], layer.max_power_pct))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter(|[a, b]| b - a > 1e-4)
+            .map(|[a, b]| (*a, *b, layer.max_power_pct))
             .collect();
         writer.row(builder, first + row as f64 * step, &spans)?;
     }

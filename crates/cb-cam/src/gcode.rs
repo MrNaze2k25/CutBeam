@@ -153,7 +153,11 @@ pub fn to_gcode(toolpath: &Toolpath, options: &JobOptions) -> Result<String, Cam
 }
 
 /// Goes around `bounds` with the laser off, to check the position of the job.
-pub fn frame_gcode(bounds: Rect, speed_mm_min: f64, options: &JobOptions) -> Result<String, CamError> {
+pub fn frame_gcode(
+    bounds: Rect,
+    speed_mm_min: f64,
+    options: &JobOptions,
+) -> Result<String, CamError> {
     options.validate()?;
     if !(bounds.is_finite() && speed_mm_min.is_finite() && speed_mm_min > 0.0) {
         return Err(CamError::BadOption("frame"));

@@ -52,7 +52,11 @@ impl Timeline {
             let mut walked = 0.0;
             for m in run {
                 walked += m.length();
-                let part = if distance > 0.0 { walked / distance } else { 1.0 };
+                let part = if distance > 0.0 {
+                    walked / distance
+                } else {
+                    1.0
+                };
                 clock = begin + duration * part;
                 ends.push(clock);
             }
@@ -74,7 +78,11 @@ impl Timeline {
             .ends
             .partition_point(|end| *end < time)
             .min(self.ends.len() - 1);
-        let start = if index == 0 { 0.0 } else { self.ends[index - 1] };
+        let start = if index == 0 {
+            0.0
+        } else {
+            self.ends[index - 1]
+        };
         let length = self.ends[index] - start;
         let part = if length > 0.0 {
             ((time - start) / length).clamp(0.0, 1.0)
