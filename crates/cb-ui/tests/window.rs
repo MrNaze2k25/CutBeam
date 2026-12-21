@@ -491,3 +491,18 @@ fn files_dropped_on_the_window_are_imported() {
     assert_eq!(desk.shapes(), 1);
     assert_eq!(desk.harness.state().state.toasts.len(), 1);
 }
+
+#[test]
+fn the_first_start_keeps_its_mcp_token() {
+    let mut desk = Desk::standard("token");
+    let file = desk.folder.join("settings.json");
+    std::fs::remove_file(&file).unwrap();
+    let context = desk.harness.ctx.clone();
+    let first = App::new(&context, Folder::at(&desk.folder), None);
+    let second = App::new(&context, Folder::at(&desk.folder), None);
+    assert_eq!(
+        first.state.settings.mcp.token,
+        second.state.settings.mcp.token
+    );
+    desk.steps(1);
+}

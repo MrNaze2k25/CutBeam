@@ -81,6 +81,12 @@ impl App {
             look: None,
             finished_jobs: 0,
         };
+        if !app.state.folder.file("settings.json").exists() {
+            // Keeps the MCP token made for the first start.
+            if let Err(e) = app.state.settings.save(&app.state.folder) {
+                app.state.toast(Tone::Bad, e);
+            }
+        }
         match file {
             Some(path) => app.open_path(path),
             None => app.look_for_backup(),
