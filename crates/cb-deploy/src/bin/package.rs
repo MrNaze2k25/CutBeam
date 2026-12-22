@@ -50,6 +50,7 @@ fn main() -> Result<()> {
         ),
         ("THIRD-PARTY-LICENSES.txt", notices(&root)?.into_bytes()),
     ];
+    check_alone(&files[0].1)?;
     let payload = root.join("target/payload.zip");
     std::fs::write(&payload, archive("", &files)?)?;
     let build = [
@@ -62,6 +63,7 @@ fn main() -> Result<()> {
     ];
     cargo(&root, &build, Some(&payload))?;
 
+    check_alone(&std::fs::read(release.join("cutbeam-setup.exe"))?)?;
     let setup = dist.join(format!("CutBeam-{VERSION}-setup.exe"));
     std::fs::copy(release.join("cutbeam-setup.exe"), &setup)?;
     let portable = dist.join(format!("CutBeam-{VERSION}-portable.zip"));
@@ -79,6 +81,16 @@ fn main() -> Result<()> {
         println!("{name}  {:.1} MB", data.len() as f64 / 1e6);
     }
     std::fs::write(dist.join("SHA256SUMS.txt"), sums)?;
+    Ok(())
+}
+
+/// A fresh Windows lacks the C runtime: the programs must carry their own.
+fn check_alone(program: &[u8]) -> Result<()> {
+    let name = b"vcruntime140";
+    let needs = program
+        .windows(name.len())
+        .any(|w| w.eq_ignore_ascii_case(name));
+    ensure!(!needs, "the C runtime is missing: see .cargo/config.toml");
     Ok(())
 }
 
