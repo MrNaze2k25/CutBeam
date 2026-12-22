@@ -7,14 +7,17 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+pub mod boxes;
 pub mod command;
 pub mod geom;
 pub mod image;
 pub mod layer;
+pub mod nest;
 pub mod project;
 pub mod qr;
 pub mod shape;
 pub mod text;
+pub mod trace;
 pub mod units;
 
 pub use command::{
