@@ -6,6 +6,7 @@ use crate::jobs::Purpose;
 use crate::panels::{Panel, Viewer, default_layout};
 use crate::settings::{AppSettings, Folder};
 use crate::state::{AfterSave, State, Tone};
+use crate::update::{Event, Stage};
 use crate::{bars, canvas, dialogs, preview, theme};
 use cb_controller::{Catalog, ControllerState};
 use cb_core::{Command, Project, ShapeKind, VariableData};
@@ -81,6 +82,9 @@ impl App {
             look: None,
             finished_jobs: 0,
         };
+        if app.state.settings.check_updates {
+            app.state.updater.check(ctx, false);
+        }
         if !app.state.folder.file("settings.json").exists() {
             // Keeps the MCP token made for the first start.
             if let Err(e) = app.state.settings.save(&app.state.folder) {
@@ -193,6 +197,65 @@ impl App {
                 self.state.may_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+            AfterSave::Update => {
+                let project = self.shared.lock().path.clone();
+                let lang = self.state.lang();
+                match self.state.updater.hand_over(project.as_deref(), lang) {
+                    Ok(()) => {
+                        self.state.may_close = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Err(e) => self.state.problem(&e),
+                }
+            }
+        }
+    }
+
+    /// One click goes all the way: download, then restart.
+    fn update(&mut self, ctx: &egui::Context) {
+        let updater = &mut self.state.updater;
+        if !updater.has_address() {
+            let text = self.state.t(
+                "Cette copie de CutBeam n'a pas d'adresse de mise à jour.",
+                "This copy of CutBeam has no update address.",
+            );
+            return self.state.toast(Tone::Bad, text);
+        }
+        match updater.stage {
+            Stage::Nothing => updater.check(ctx, true),
+            Stage::Checking => updater.check(ctx, true),
+            Stage::Downloading(..) => {}
+            Stage::Available(_) => match updater.page() {
+                Some(page) => ctx.open_url(egui::OpenUrl::new_tab(page)),
+                None => updater.fetch(ctx),
+            },
+            Stage::Ready(..) => self.restart_updated(),
+        }
+    }
+
+    fn restart_updated(&mut self) {
+        if self.shared.lock().controller.state().is_busy() {
+            let text = self.state.t(
+                "La mise à jour est prête. Attendez la fin du travail, puis cliquez sur Redémarrer et mettre à jour.",
+                "The update is ready. Wait for the end of the job, then click Restart and update.",
+            );
+            return self.state.toast(Tone::Good, text);
+        }
+        // Another question is on screen: the button stays there for later.
+        if self.state.after_save.is_none() && self.state.dialogs.ready.is_none() {
+            self.guarded(AfterSave::Update);
+        }
+    }
+
+    fn follow_update(&mut self) {
+        match self.state.updater.poll() {
+            None => {}
+            Some(Event::Ready) => self.restart_updated(),
+            Some(Event::UpToDate) => {
+                let text = self.state.t("CutBeam est à jour", "CutBeam is up to date");
+                self.state.toast(Tone::Good, text);
+            }
+            Some(Event::Problem(e)) => self.state.problem(&e),
         }
     }
 
@@ -268,6 +331,7 @@ impl App {
             Action::Save => self.save(false),
             Action::SaveAs => self.save(true),
             Action::Quit => self.guarded(AfterSave::Quit),
+            Action::Update => self.update(ctx),
             Action::Import => {
                 let files = self
                     .file_dialog()
@@ -329,6 +393,7 @@ impl App {
         self.open_waiting_dialogs(ctx);
         self.receive_job();
         self.follow_machine();
+        self.follow_update();
         dialogs::receive_catalog(&mut self.state, &mut self.shared.lock());
         self.state.drop_old_toasts();
         if !ctx.input(|i| i.pointer.any_down()) {

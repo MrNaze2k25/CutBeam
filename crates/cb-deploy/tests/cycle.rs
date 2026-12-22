@@ -3,9 +3,10 @@
 #![cfg(windows)]
 
 use cb_deploy::setup::{PROGRAM, UNINSTALLER};
-use cb_deploy::{Plan, SetupError, System, install, uninstall};
+use cb_deploy::{Plan, SetupError, System, install, uninstall, update};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
@@ -189,6 +190,77 @@ fn a_running_program_stops_everything_early() {
     drop(lock);
     uninstall(&plan.folder, &place.system, false, &mut |_| {}).unwrap();
     assert!(!plan.folder.exists());
+}
+
+#[test]
+fn an_update_waits_and_keeps_the_choices() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let place = Place::new("update");
+    let plan = Plan {
+        desktop_shortcut: false,
+        open_projects: false,
+        ..place.plan()
+    };
+    let old = payload(&[(PROGRAM, b"old")]);
+    install(&plan, &place.system, &old, &mut |_| {}).unwrap();
+    let program = plan.folder.join(PROGRAM);
+    let hold = || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&program)
+            .unwrap()
+    };
+    let new = payload(&[(PROGRAM, b"new")]);
+    let run = |ms| {
+        let patience = Duration::from_millis(ms);
+        update(&plan.folder, &place.system, &new, patience, &mut |_| {})
+    };
+
+    let lock = hold();
+    assert!(matches!(run(200), Err(SetupError::Running)));
+    assert_eq!(std::fs::read(&program).unwrap(), b"old");
+    // CutBeam closes a little later.
+    let closing = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(lock);
+    });
+    run(20_000).unwrap();
+    closing.join().unwrap();
+    assert_eq!(std::fs::read(&program).unwrap(), b"new");
+    assert!(files(&place.system.desktop).is_empty());
+    assert_eq!(place.value("Classes\\.cutbeam", ""), None);
+    assert_eq!(
+        files(&plan.folder),
+        [PROGRAM, "installed.json", UNINSTALLER]
+    );
+}
+
+#[test]
+fn a_portable_copy_is_updated_in_place() {
+    let place = Place::new("portable");
+    let folder = place.root.join("usb");
+    std::fs::create_dir_all(folder.join("data")).unwrap();
+    std::fs::write(folder.join(PROGRAM), "old").unwrap();
+    std::fs::write(folder.join("data/settings.json"), "{}").unwrap();
+    let new = payload(&[("LICENSE", b"text"), (PROGRAM, b"new")]);
+    let run = || {
+        update(
+            &folder,
+            &place.system,
+            &new,
+            Duration::from_secs(5),
+            &mut |_| {},
+        )
+    };
+    // Any other folder is refused.
+    assert!(matches!(run(), Err(SetupError::NotInstalled)));
+    std::fs::write(folder.join("portable.txt"), "note").unwrap();
+    run().unwrap();
+    assert_eq!(std::fs::read(folder.join(PROGRAM)).unwrap(), b"new");
+    assert_eq!(files(&folder), ["LICENSE", PROGRAM, "data", "portable.txt"]);
+    assert!(files(&place.system.start_menu).is_empty());
+    assert_eq!(place.value(UNINSTALL, "DisplayName"), None);
 }
 
 #[test]

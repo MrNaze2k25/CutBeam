@@ -100,6 +100,10 @@ fn general(ui: &mut Ui, state: &mut State) {
                 ui.add(egui::Label::new(dir.display().to_string()).truncate());
             }
         });
+        row(ui, lang.t("Mises à jour", "Updates"), |ui| {
+            let label = lang.t("Chercher au démarrage", "Look for them at startup");
+            ui.checkbox(&mut s.check_updates, label);
+        });
         row(ui, lang.t("Page GitHub", "GitHub page"), |ui| {
             let field = TextEdit::singleline(&mut s.repository_url)
                 .hint_text("https://github.com/…/…")

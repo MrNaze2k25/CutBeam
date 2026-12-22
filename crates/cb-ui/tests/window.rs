@@ -9,6 +9,7 @@ use cb_ui::actions::{Action, Dialog, Tool};
 use cb_ui::dialogs::SettingsTab;
 use cb_ui::i18n::Lang;
 use cb_ui::settings::AppSettings;
+use cb_ui::update::{Release, Stage, Version};
 use cb_ui::{App, Folder};
 use eframe::egui::{Key, Modifiers, PointerButton, Pos2, Vec2, vec2};
 use egui_kittest::Harness;
@@ -450,6 +451,60 @@ fn unsaved_work_is_protected() {
     desk.harness.get_by_label("Ne pas enregistrer").click();
     desk.steps(4);
     assert_eq!(desk.shapes(), 0);
+}
+
+#[test]
+fn an_update_never_loses_work_nor_stops_a_job() {
+    let mut desk = Desk::new("update", vec2(980.0, 620.0), Lang::Fr);
+    assert!(
+        desk.harness
+            .query_by_label_contains("Mettre à jour")
+            .is_none()
+    );
+    let release = Release {
+        version: Version::parse("0.2.0").unwrap(),
+        sha256: String::new(),
+    };
+    desk.sample();
+    for (name, stage) in [
+        ("available", Stage::Available(release.clone())),
+        ("downloading", Stage::Downloading(release.clone(), 0.45)),
+        ("ready", Stage::Ready(release, PathBuf::from("missing.exe"))),
+    ] {
+        desk.harness.state_mut().state.updater.stage = stage;
+        desk.steps(2);
+        desk.shot(&format!("update-{name}"));
+    }
+    // This test has no address to download from: only the last step is real.
+    desk.harness
+        .state_mut()
+        .state
+        .updater
+        .set_repository("https://example.org/me/cutbeam");
+    let button = "Redémarrer et mettre à jour";
+    desk.harness.get_by_label(button).click();
+    desk.steps(3);
+    assert!(desk.harness.query_by_label("Ne pas enregistrer").is_some());
+    desk.harness.get_by_label("Annuler").click();
+    desk.steps(3);
+    assert!(!desk.harness.state().state.may_close);
+
+    desk.harness.get_by_label("Simuler").click();
+    desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    desk.harness.get_by_label("Démarrer").click();
+    desk.wait(|app| app.state.dialogs.ready.is_some());
+    desk.harness
+        .get_all_by_label("Démarrer")
+        .last()
+        .unwrap()
+        .click();
+    desk.wait(|app| app.shared.lock().controller.state().is_busy());
+    desk.harness.get_by_label(button).click();
+    desk.steps(3);
+    let app = desk.harness.state();
+    assert!(app.state.after_save.is_none() && !app.state.may_close);
+    assert!(app.shared.lock().controller.state().is_busy());
+    assert!(app.state.toasts.iter().any(|t| t.text.contains("Attendez")));
 }
 
 #[test]

@@ -16,6 +16,22 @@ pub enum OnlineError {
     Profile(#[from] ProfileError),
 }
 
+/// Client for web requests that end within `timeout`.
+pub fn web_agent(timeout: Duration, https_only: bool) -> ureq::Agent {
+    // The system does the encryption, with the certificates it trusts.
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_global(Some(timeout))
+        .https_only(https_only)
+        .tls_config(tls)
+        .build()
+        .into()
+}
+
 /// Downloads and checks a machine list. Waits up to 20 seconds, so call it from
 /// a background thread.
 pub fn fetch_catalog(url: &str) -> Result<Catalog, OnlineError> {
@@ -23,17 +39,7 @@ pub fn fetch_catalog(url: &str) -> Result<Catalog, OnlineError> {
         return Err(OnlineError::NotHttps);
     }
     let fail = |e: ureq::Error| OnlineError::Download(e.to_string());
-    // The system does the encryption, with the certificates it trusts.
-    let tls = TlsConfig::builder()
-        .provider(TlsProvider::NativeTls)
-        .root_certs(RootCerts::PlatformVerifier)
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
-        .https_only(true)
-        .tls_config(tls)
-        .build()
-        .into();
+    let agent = web_agent(Duration::from_secs(20), true);
     let mut response = agent.get(url).call().map_err(fail)?;
     let text = response
         .body_mut()

@@ -30,7 +30,11 @@ Edit `assets/profiles/machines_presets.json`. Set `confidence` to `vendor` when 
 
 ## Making a release
 
-On Windows, this command writes the installer, the portable archive and their checksums in `dist`:
+On Windows, run `publier.bat`. It asks for the version number, runs the tests, builds the downloads, and asks again before it sends anything to GitHub. Every installed CutBeam then offers the update. `publier.bat essai` does the same without sending. The first run can install GitHub's command line tool and create the public project.
+
+The update button only exists in programs built this way, because the script tells them the address of the project.
+
+This command only writes the installer, the portable archive and their checksums in `dist`:
 
 ```
 cargo run -p cb-deploy --bin package

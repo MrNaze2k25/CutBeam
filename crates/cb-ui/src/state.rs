@@ -8,6 +8,7 @@ use crate::jobs::JobTask;
 use crate::preview::PreviewWindow;
 use crate::scene::Scene;
 use crate::settings::{AppSettings, Folder, McpTransport, Unit};
+use crate::update::Updater;
 use crate::view::View;
 use cb_core::kurbo::{Affine, Point, Rect};
 use cb_core::shape::scale_around;
@@ -35,6 +36,8 @@ pub enum AfterSave {
     New,
     Open(Option<std::path::PathBuf>),
     Quit,
+    /// Close, and let the installer open the new version.
+    Update,
 }
 
 pub struct Mcp {
@@ -82,6 +85,7 @@ pub struct State {
     pub preview: PreviewWindow,
     pub job: JobTask,
     pub mcp: Mcp,
+    pub updater: Updater,
     /// Actions asked in this frame, run before the next one.
     pub queue: Vec<Action>,
     pub toasts: Vec<Toast>,
@@ -143,6 +147,7 @@ impl State {
             preview: PreviewWindow::default(),
             job: JobTask::default(),
             mcp,
+            updater: Updater::default(),
             queue: Vec::new(),
             toasts: Vec::new(),
             text: TextSpec::default(),
@@ -431,7 +436,8 @@ impl State {
             | Action::ExportSvg
             | Action::ExportDxf
             | Action::ExportGcode
-            | Action::Quit => {}
+            | Action::Quit
+            | Action::Update => {}
         }
     }
 

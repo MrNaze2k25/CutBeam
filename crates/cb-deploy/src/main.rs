@@ -14,21 +14,31 @@ fn main() {
 #[cfg(windows)]
 mod windows {
     use anyhow::{Result, anyhow, bail};
-    use cb_deploy::window::{Job, SIZE, Window};
-    use cb_deploy::{Plan, System, install, uninstall};
+    use cb_deploy::window::{Job, Lang, PATIENCE, SIZE, Window};
+    use cb_deploy::{Plan, System, install, uninstall, update};
     use eframe::egui;
     use std::path::PathBuf;
 
     static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.zip"));
 
     /// `--silent`, `--uninstall`, `--no-desktop`, `--dir FOLDER`.
+    ///
+    /// CutBeam itself runs `--update --dir FOLDER --lang fr --open PROJECT`.
     pub fn run() -> Result<()> {
         let (mut job, mut silent, mut desktop) = (Job::Install, false, true);
         let mut folder: Option<PathBuf> = None;
+        let (mut lang, mut project) = (Lang::Fr, None);
         let mut arguments = std::env::args_os().skip(1);
         while let Some(argument) = arguments.next() {
             match argument.to_str() {
                 Some("--uninstall") => job = Job::Uninstall,
+                Some("--update") => job = Job::Update,
+                Some("--lang") => {
+                    if arguments.next().is_some_and(|l| l == "en") {
+                        lang = Lang::En;
+                    }
+                }
+                Some("--open") => project = arguments.next().map(PathBuf::from),
                 Some("--silent") => silent = true,
                 Some("--no-desktop") => desktop = false,
                 Some("--dir") => folder = arguments.next().map(PathBuf::from),
@@ -37,7 +47,7 @@ mod windows {
         }
         let system = System::current();
         let folder = folder.unwrap_or_else(|| match job {
-            Job::Install => system.default_folder(),
+            Job::Install | Job::Update => system.default_folder(),
             // The uninstaller sits beside the program it removes.
             Job::Uninstall => std::env::current_exe()
                 .ok()
@@ -55,6 +65,7 @@ mod windows {
                     };
                     install(&plan, &system, PAYLOAD, &mut |_| {})
                 }
+                Job::Update => update(&folder, &system, PAYLOAD, PATIENCE, &mut |_| {}),
                 Job::Uninstall => uninstall(&folder, &system, false, &mut |_| {}),
             };
             return result.map_err(Into::into);
@@ -74,13 +85,13 @@ mod windows {
             "CutBeam setup",
             options,
             Box::new(move |cc| {
-                Ok(Box::new(Window::new(
-                    &cc.egui_ctx,
-                    job,
-                    folder,
-                    system,
-                    PAYLOAD,
-                )))
+                let mut window = Window::new(&cc.egui_ctx, job, folder, system, PAYLOAD);
+                window.lang = lang;
+                window.project = project;
+                if job == Job::Update {
+                    window.start(&cc.egui_ctx);
+                }
+                Ok(Box::new(window))
             }),
         )
         .map_err(|e| anyhow!("{e}"))

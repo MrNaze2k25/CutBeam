@@ -8,6 +8,7 @@ use crate::jobs::Purpose;
 use crate::settings::Unit;
 use crate::state::State;
 use crate::theme;
+use crate::update::Stage;
 use crate::widgets::{self, Number, combo, length, number, together};
 use cb_controller::ControllerState;
 use cb_core::kurbo::Affine;
@@ -147,14 +148,54 @@ pub fn menu(ui: &mut Ui, state: &mut State) {
                         A::Show(Dialog::Idea),
                         A::Show(Dialog::Review),
                     ],
-                    &[A::Show(Dialog::About)],
+                    &[A::Update, A::Show(Dialog::About)],
                 ],
             ),
         ];
         for (fr, en, groups) in menus {
             ui.menu_button(state.lang().t(fr, en), |ui| items(ui, state, groups));
         }
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        ui.with_layout(right, |ui| update(ui, state));
     });
+}
+
+/// Shown only when there is a new version.
+fn update(ui: &mut Ui, state: &mut State) {
+    let lang = state.lang();
+    let (text, hint) = match &state.updater.stage {
+        Stage::Nothing | Stage::Checking => return,
+        Stage::Downloading(_, part) => {
+            let percent = (part * 100.0).round();
+            let text = lang.t("Téléchargement", "Downloading");
+            ui.label(format!("{text} {percent:.0} %"));
+            ui.add(egui::Spinner::new().size(14.0));
+            return;
+        }
+        Stage::Available(release) => (
+            format!(
+                "{} {}",
+                lang.t("Mettre à jour :", "Update:"),
+                release.version
+            ),
+            lang.t(
+                "Télécharge la nouvelle version, puis redémarre CutBeam",
+                "Downloads the new version, then restarts CutBeam",
+            ),
+        ),
+        Stage::Ready(..) => (
+            lang.t("Redémarrer et mettre à jour", "Restart and update")
+                .to_owned(),
+            lang.t(
+                "La nouvelle version est téléchargée",
+                "The new version is downloaded",
+            ),
+        ),
+    };
+    let button = widgets::strong_button(ui, true, &text).on_hover_text(hint);
+    if button.clicked() {
+        state.ask(Action::Update);
+    }
 }
 
 fn tool_button(ui: &mut Ui, state: &mut State, action: Action, active: bool, enabled: bool) {

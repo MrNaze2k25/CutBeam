@@ -23,6 +23,7 @@ pub mod settings;
 mod settings_window;
 pub mod state;
 mod theme;
+pub mod update;
 mod view;
 mod widgets;
 
@@ -36,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 /// Opens the window and returns when it is closed.
 pub fn run_window(file: Option<PathBuf>) -> Result<()> {
+    update::clean();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("CutBeam")

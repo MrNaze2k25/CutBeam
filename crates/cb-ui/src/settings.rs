@@ -118,6 +118,8 @@ pub struct AppSettings {
     pub shortcuts: CustomShortcuts,
     pub mcp: McpSettings,
     pub repository_url: String,
+    /// Look for a new version at each start.
+    pub check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -147,6 +149,7 @@ impl Default for AppSettings {
             shortcuts: CustomShortcuts::new(),
             mcp: McpSettings::default(),
             repository_url: REPOSITORY.to_owned(),
+            check_updates: true,
         }
     }
 }
@@ -208,6 +211,10 @@ impl AppSettings {
             base.job.acceleration_mm_s2,
         );
         self.max_fps = self.max_fps.clamp(10, 240);
+        if self.repository_url.trim().is_empty() {
+            // Settings written before the project had a page.
+            self.repository_url = REPOSITORY.to_owned();
+        }
         self.mcp.port = self.mcp.port.max(1024);
         self
     }

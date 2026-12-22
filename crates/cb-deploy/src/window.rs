@@ -1,7 +1,7 @@
 //! The installer window. The beam cuts the ring of the logo while files are
 //! written, and the logo is whole when the work is done.
 
-use crate::setup::{PROGRAM, Plan, SetupError, System, VERSION, install, uninstall};
+use crate::setup::{PROGRAM, Plan, SetupError, System, VERSION, install, uninstall, update};
 use cb_brand::{logo, theme};
 use eframe::egui::{
     self, Align, Color32, CursorIcon, Frame, Layout, Margin, Panel, Pos2, Rect, RichText, Sense,
@@ -9,8 +9,11 @@ use eframe::egui::{
 };
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 pub const SIZE: egui::Vec2 = vec2(720.0, 440.0);
+/// How long an update waits for CutBeam to close.
+pub const PATIENCE: Duration = Duration::from_secs(30);
 const SIDE: f32 = 250.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -32,6 +35,8 @@ impl Lang {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Job {
     Install,
+    /// Asked by CutBeam, which is closing: no question, and it opens again.
+    Update,
     Uninstall,
 }
 
@@ -50,6 +55,8 @@ enum News {
 
 pub struct Window {
     pub lang: Lang,
+    /// Opened again after an update.
+    pub project: Option<PathBuf>,
     job: Job,
     page: Page,
     folder: String,
@@ -78,6 +85,7 @@ impl Window {
         theme::apply(ctx, false, 14.0);
         Self {
             lang: Lang::default(),
+            project: None,
             job,
             page: Page::Start,
             folder: folder.display().to_string(),
@@ -118,6 +126,7 @@ impl Window {
             let mut progress = |p| tell(&sender, News::Progress(p));
             let result = match job {
                 Job::Install => install(&plan, &system, payload, &mut progress),
+                Job::Update => update(&folder, &system, payload, PATIENCE, &mut progress),
                 Job::Uninstall => uninstall(&folder, &system, with_settings, &mut progress),
             };
             tell(&sender, News::End(result));
@@ -147,9 +156,21 @@ impl Window {
             if self.shown >= 1.0 {
                 self.news = None;
                 self.page = Page::Done;
+                if self.job == Job::Update {
+                    self.open_program();
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
             }
             ctx.request_repaint();
         }
+    }
+
+    fn open_program(&self) {
+        let folder = PathBuf::from(self.folder.trim());
+        let mut command = std::process::Command::new(folder.join(PROGRAM));
+        command.current_dir(&folder).args(&self.project);
+        // CutBeam is installed either way; the shortcut remains.
+        let _ = command.spawn();
     }
 
     fn explain(&self, problem: &SetupError) -> String {
@@ -323,6 +344,7 @@ impl Window {
     fn working(&self, ui: &mut Ui) {
         let text = match self.job {
             Job::Install => self.lang.t("Installation…", "Installing…"),
+            Job::Update => self.lang.t("Mise à jour…", "Updating…"),
             Job::Uninstall => self.lang.t("Désinstallation…", "Removing…"),
         };
         ui.label(RichText::new(text).size(24.0));
@@ -356,6 +378,10 @@ impl Window {
                     "You will find it in the Start menu. No machine at hand? The Simulate button of the Laser panel lets you try everything.",
                 ),
             ),
+            Job::Update => (
+                lang.t("CutBeam est à jour", "CutBeam is up to date"),
+                lang.t("Il redémarre.", "It is starting again."),
+            ),
             Job::Uninstall => (
                 lang.t("CutBeam est désinstallé", "CutBeam is removed"),
                 lang.t("Vos projets n'ont pas bougé.", "Your projects were not touched."),
@@ -387,7 +413,9 @@ impl Window {
             Page::Start => {
                 let (text, fill) = match (self.job, self.update) {
                     (Job::Install, false) => (lang.t("Installer", "Install"), theme::CYAN),
-                    (Job::Install, true) => (lang.t("Mettre à jour", "Update"), theme::CYAN),
+                    (Job::Install, true) | (Job::Update, _) => {
+                        (lang.t("Mettre à jour", "Update"), theme::CYAN)
+                    }
                     (Job::Uninstall, _) => (lang.t("Désinstaller", "Remove"), theme::RED),
                 };
                 if big_button(ui, text, Some(fill)).clicked() {
@@ -402,9 +430,7 @@ impl Window {
                 let text = lang.t("Terminer", "Finish");
                 if big_button(ui, text, Some(theme::CYAN)).clicked() {
                     if self.job == Job::Install && self.open_after {
-                        let program = PathBuf::from(self.folder.trim()).join(PROGRAM);
-                        // CutBeam is installed either way; the shortcut remains.
-                        let _ = std::process::Command::new(program).spawn();
+                        self.open_program();
                     }
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
@@ -412,7 +438,11 @@ impl Window {
             Page::Failed(_) => {
                 let text = lang.t("Réessayer", "Try again");
                 if big_button(ui, text, Some(theme::CYAN)).clicked() {
-                    self.page = Page::Start;
+                    if self.job == Job::Update {
+                        self.start(&ui.ctx().clone());
+                    } else {
+                        self.page = Page::Start;
+                    }
                 }
                 if big_button(ui, lang.t("Fermer", "Close"), None).clicked() {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -509,7 +539,7 @@ impl eframe::App for Window {
                         self.page = Page::Failed(problem);
                     }
                     Page::Start => match self.job {
-                        Job::Install => self.welcome(ui),
+                        Job::Install | Job::Update => self.welcome(ui),
                         Job::Uninstall => self.farewell(ui),
                     },
                     Page::Working => {

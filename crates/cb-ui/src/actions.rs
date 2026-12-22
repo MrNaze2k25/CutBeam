@@ -76,6 +76,8 @@ pub enum Action {
     ResetPanels,
     Fullscreen,
     Language(Lang),
+    /// Look for a new version, or install the one that was found.
+    Update,
 }
 
 pub struct Info {
@@ -510,6 +512,13 @@ impl Action {
                 "",
             ),
             Self::Fullscreen => info("fullscreen", "Plein écran", "Full screen", None, "F11"),
+            Self::Update => info(
+                "update",
+                "Rechercher une mise à jour",
+                "Look for an update",
+                None,
+                "",
+            ),
             Self::Language(Lang::Fr) => info("french", "Français", "Français", None, ""),
             Self::Language(Lang::En) => info("english", "English", "English", None, ""),
         }

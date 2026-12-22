@@ -4,7 +4,7 @@ CutBeam is a desktop program for laser engraving and laser cutting. You draw or 
 
 It is written in Rust and free to use, change and share.
 
-This is version 0.1. The test suite runs whole jobs on a simulated controller, but no real machine has been tried yet. If you connect one, start with **Frame** (laser off), then a scrap piece at low power.
+This is an early version. The test suite runs whole jobs on a simulated controller, but no real machine has been tried yet. If you connect one, start with **Frame** (laser off), then a scrap piece at low power.
 
 ## Before you burn anything
 
@@ -34,17 +34,23 @@ Machine brands belong to their owners. CutBeam is not affiliated with any maker.
 
 There are two downloads:
 
-- `CutBeam-0.1.0-setup.exe` installs the program for you only, without administrator rights. It adds a Start menu entry and can open `.cutbeam` files. Remove it from the Windows settings, like any other program. Your projects are never deleted.
-- `CutBeam-0.1.0-portable.zip` needs no installation. Unzip it anywhere, a USB stick for example. Settings stay in the `data` folder next to the program.
+- `CutBeam-x.y.z-setup.exe` installs the program for you only, without administrator rights. It adds a Start menu entry and can open `.cutbeam` files. Remove it from the Windows settings, like any other program. Your projects are never deleted.
+- `CutBeam-x.y.z-portable.zip` needs no installation. Unzip it anywhere, a USB stick for example. Settings stay in the `data` folder next to the program.
 
 The files are not signed, so Windows may show a warning the first time. Compare the download with `SHA256SUMS.txt` before you choose to run it anyway.
+
+## Updates
+
+CutBeam looks for a new version on this page when it starts. When there is one, a blue **Update** button appears at the top right. Click it: CutBeam downloads the new version, checks it, closes, and opens again with your project. It asks before it closes if you have unsaved changes, and it waits for the end of a running job.
+
+You can turn the check off in **Settings > General and look**. It sends nothing about you or your projects.
 
 ## Build
 
 You need Rust 1.92 or later. On Linux, also install the development packages for `libudev`, `openssl` and GTK 3.
 
 ```
-cargo run --release
+cargo run --release -p cb-ui
 ```
 
 ## AI agents

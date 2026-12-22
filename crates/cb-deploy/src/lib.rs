@@ -8,4 +8,4 @@
 pub mod setup;
 pub mod window;
 
-pub use setup::{Plan, SetupError, System, install, uninstall};
+pub use setup::{Plan, SetupError, System, install, uninstall, update};

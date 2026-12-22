@@ -8,12 +8,15 @@ use std::io::{self, Cursor, ErrorKind, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const PROGRAM: &str = "cutbeam.exe";
 pub const UNINSTALLER: &str = "uninstall.exe";
+/// Beside a portable copy, which has no shortcut and no registry key.
+const PORTABLE_MARK: &str = "portable.txt";
 const RECORD: &str = "installed.json";
 const SHORTCUT: &str = "CutBeam.lnk";
 const FILE_TYPE: &str = "CutBeam.Project";
@@ -193,14 +196,26 @@ fn is_in_use(e: &io::Error) -> bool {
     e.kind() == ErrorKind::PermissionDenied || e.raw_os_error() == Some(32)
 }
 
+fn is_running(program: &Path) -> bool {
+    let open = std::fs::OpenOptions::new().write(true).open(program);
+    open.is_err_and(|e| is_in_use(&e))
+}
+
+/// Writes beside the old file, then takes its place, so that a power cut
+/// never leaves half a program.
 fn write(path: &Path, data: &[u8]) -> Result<(), SetupError> {
-    std::fs::write(path, data).map_err(|e| {
-        if path.ends_with(PROGRAM) && path.exists() && is_in_use(&e) {
-            SetupError::Running
-        } else {
+    if path.ends_with(PROGRAM) && is_running(path) {
+        return Err(SetupError::Running);
+    }
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    let new = PathBuf::from(new);
+    std::fs::write(&new, data)
+        .and_then(|()| std::fs::rename(&new, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&new);
             file_error(path)(e)
-        }
-    })
+        })
 }
 
 fn shortcut(at: &Path, target: &Path) -> Result<(), SetupError> {
@@ -270,6 +285,49 @@ pub fn install(
     }
     register(plan, system, &program, &uninstaller).map_err(SetupError::Registry)?;
     progress(1.0);
+    Ok(())
+}
+
+/// Replaces the copy in `folder`, installed or portable, by this version. The
+/// program that asked for it is closing: waits for it as long as `patience`.
+pub fn update(
+    folder: &Path,
+    system: &System,
+    payload: &[u8],
+    patience: Duration,
+    progress: &mut dyn FnMut(f32),
+) -> Result<(), SetupError> {
+    check_folder(folder)?;
+    let installed = folder.join(RECORD).exists();
+    if !installed && !folder.join(PORTABLE_MARK).exists() {
+        return Err(SetupError::NotInstalled);
+    }
+    let end = Instant::now() + patience;
+    while is_running(&folder.join(PROGRAM)) {
+        if Instant::now() >= end {
+            return Err(SetupError::Running);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if installed {
+        // What the user chose the first time, or changed since.
+        let taken = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(system.class_key(EXTENSION))
+            .and_then(|key| key.get_value::<String, _>(""));
+        let plan = Plan {
+            folder: folder.to_owned(),
+            desktop_shortcut: system.desktop.join(SHORTCUT).exists(),
+            open_projects: taken.is_ok_and(|v| v == FILE_TYPE),
+        };
+        return install(&plan, system, payload, progress);
+    }
+    let mut files = unpack(payload)?;
+    files.sort_by_key(|(name, _)| name != PROGRAM);
+    let steps = files.len() as f32;
+    for (index, (name, data)) in files.iter().enumerate() {
+        write(&folder.join(name), data)?;
+        progress((index + 1) as f32 / steps);
+    }
     Ok(())
 }
 
