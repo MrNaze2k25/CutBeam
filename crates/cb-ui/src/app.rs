@@ -7,7 +7,7 @@ use crate::panels::{Panel, Viewer, default_layout};
 use crate::settings::{AppSettings, Folder};
 use crate::state::{AfterSave, State, Tone};
 use crate::update::{Event, Stage};
-use crate::{bars, canvas, dialogs, preview, theme};
+use crate::{bars, canvas, dialogs, making, preview, theme, unfinished};
 use cb_controller::{Catalog, ControllerState};
 use cb_core::{Command, Project, ShapeKind, VariableData};
 use cb_io::{ImportKind, import_file};
@@ -91,6 +91,7 @@ impl App {
                 app.state.toast(Tone::Bad, e);
             }
         }
+        app.state.unfinished = unfinished::load(&app.state.folder);
         match file {
             Some(path) => app.open_path(path),
             None => app.look_for_backup(),
@@ -437,7 +438,9 @@ impl App {
     }
 
     fn follow_machine(&mut self) {
-        let w = self.shared.lock();
+        let mut w = self.shared.lock();
+        unfinished::follow(&mut self.state, &w);
+        making::receive_nesting(&mut self.state, &mut w);
         let finished = w.controller.finished_jobs();
         if finished != self.finished_jobs {
             self.finished_jobs = finished;
@@ -686,6 +689,8 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         let connected = self.shared.lock().controller.state().is_connected();
         self.shared.lock().controller.disconnect();
+        // A job stopped here can be resumed at the next start.
+        unfinished::follow(&mut self.state, &self.shared.lock());
         self.save_settings();
         self.drop_backup();
         if connected {

@@ -81,7 +81,7 @@ pub fn show(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     let response = ui.allocate_rect(area, Sense::click_and_drag());
     navigate(ui, state, &response);
     interact(ui, state, w, &response);
-    context_menu(state, &response);
+    context_menu(state, w, &response);
 
     let painter = ui.painter().with_clip_rect(area);
     painter.rect_filled(area, 0.0, theme::OFF_BED);
@@ -862,6 +862,13 @@ fn laser_tool(ui: &Ui, state: &mut State, w: &mut Workspace, response: &Response
 
 /// Moves the head, laser off, to a point of the bed.
 pub fn move_head_to(state: &mut State, w: &mut Workspace, target: Point) {
+    if w.settings.rotary.enabled {
+        let text = state.t(
+            "Avec le rotatif, placez la tête avec les flèches de l'onglet Déplacer.",
+            "With the rotary, move the head with the arrows of the Move tab.",
+        );
+        return state.toast(crate::state::Tone::Bad, text);
+    }
     let options = w.job_options(None);
     let bed = w.project.bed.rect();
     let target = Point::new(
@@ -884,13 +891,21 @@ pub fn move_head_to(state: &mut State, w: &mut Workspace, target: Point) {
     }
 }
 
-fn context_menu(state: &mut State, response: &Response) {
+fn context_menu(state: &mut State, w: &Workspace, response: &Response) {
     if state.tool != Tool::Select {
         return;
     }
     response.context_menu(|ui| {
         let some = !state.selection.is_empty();
         let lang = state.lang();
+        if crate::making::selected_picture(state, w).is_some() {
+            let action = Action::Show(Dialog::Trace);
+            if ui.button(action.label(lang)).clicked() {
+                state.ask(action);
+                ui.close();
+            }
+            ui.separator();
+        }
         for group in [
             &[Action::Cut, Action::Copy, Action::Duplicate, Action::Delete][..],
             &[Action::Group, Action::Ungroup, Action::ConvertToPath],
@@ -899,7 +914,7 @@ fn context_menu(state: &mut State, response: &Response) {
                 Action::MirrorV,
                 Action::Align(AlignMode::BedCenter),
             ],
-            &[Action::ZoomSelection],
+            &[Action::Show(Dialog::Nest), Action::ZoomSelection],
         ] {
             for action in group {
                 if ui
@@ -1297,7 +1312,9 @@ fn draw_tool(painter: &Painter, state: &State, w: &Workspace) {
 }
 
 fn draw_head(painter: &Painter, state: &State, w: &Workspace) {
-    let Some([x, y]) = w.controller.position() else {
+    // A turning object has no place on the bed.
+    let position = w.controller.position();
+    let Some([x, y]) = position.filter(|_| !w.settings.rotary.enabled) else {
         return;
     };
     let p = w.job_options(None).to_bed(Point::new(x, y));

@@ -8,6 +8,7 @@ use crate::jobs::JobTask;
 use crate::preview::PreviewWindow;
 use crate::scene::Scene;
 use crate::settings::{AppSettings, Folder, McpTransport, Unit};
+use crate::unfinished::Unfinished;
 use crate::update::Updater;
 use crate::view::View;
 use cb_core::kurbo::{Affine, Point, Rect};
@@ -86,6 +87,8 @@ pub struct State {
     pub job: JobTask,
     pub mcp: Mcp,
     pub updater: Updater,
+    /// The running job, or one that was interrupted.
+    pub unfinished: Option<Unfinished>,
     /// Actions asked in this frame, run before the next one.
     pub queue: Vec<Action>,
     pub toasts: Vec<Toast>,
@@ -148,6 +151,7 @@ impl State {
             job: JobTask::default(),
             mcp,
             updater: Updater::default(),
+            unfinished: None,
             queue: Vec::new(),
             toasts: Vec::new(),
             text: TextSpec::default(),
@@ -476,6 +480,10 @@ impl State {
         }
         match dialog {
             Dialog::Preview => self.preview.toggle(w),
+            Dialog::Trace if crate::making::selected_picture(self, w).is_none() => {
+                let text = self.t("Sélectionnez d'abord une image.", "Select a picture first.");
+                self.toast(Tone::Bad, text);
+            }
             Dialog::TextEditor if self.selected_text(w).is_none() => {}
             _ => {
                 if dialog == Dialog::CircularArray {

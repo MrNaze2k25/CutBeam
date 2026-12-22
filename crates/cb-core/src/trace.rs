@@ -79,7 +79,7 @@ pub fn trace(image: &ImageData, options: &TraceOptions) -> Result<BezPath, Trace
     } else {
         TraceOptions::default().smoothing
     };
-    let tolerance = 0.25 + 1.5 * smoothing * smoothing;
+    let tolerance = 0.3 + 2.0 * smoothing * smoothing;
     // Turns sharper than this stay corners.
     let corner = (35.0 + 40.0 * smoothing).to_radians();
     let scale = (
@@ -94,11 +94,17 @@ pub fn trace(image: &ImageData, options: &TraceOptions) -> Result<BezPath, Trace
     };
     let mut path = BezPath::new();
     for contour in contours(image, options.threshold)? {
+        let contour = if smoothing > 0.0 {
+            soften(&contour)
+        } else {
+            contour
+        };
         let line = Polyline::closed(contour);
         if line.signed_area().abs() < options.speckle_px.max(0.0) {
             continue;
         }
         let kept = simplify(&line.points, tolerance);
+        let kept = sharpen(&line.points, &kept, corner);
         if kept.len() >= 3 {
             round(&mut path, &kept, corner, tolerance, place);
         }
@@ -194,8 +200,17 @@ fn contours(image: &ImageData, threshold: u8) -> Result<Vec<Vec<Point>>, TraceEr
     Ok(out)
 }
 
+/// Evens out the stairs that pixels make.
+fn soften(points: &[Point]) -> Vec<Point> {
+    let count = points.len();
+    let near = |i: usize| points[i % count].to_vec2();
+    (0..count)
+        .map(|i| ((near(i + count - 1) + near(i) * 2.0 + near(i + 1)) / 4.0).to_point())
+        .collect()
+}
+
 /// Keeps the points needed to stay within `tolerance` of a closed line.
-fn simplify(points: &[Point], tolerance: f64) -> Vec<Point> {
+fn simplify(points: &[Point], tolerance: f64) -> Vec<usize> {
     // Start from two points far apart: both are sure to matter.
     let farthest = |from: Point| {
         (0..points.len())
@@ -227,7 +242,68 @@ fn simplify(points: &[Point], tolerance: f64) -> Vec<Point> {
             waiting.extend([(a, i), (i, b)]);
         }
     }
-    (0..count).filter(|i| keep[*i]).map(|i| points[i]).collect()
+    (0..count).filter(|i| keep[*i]).collect()
+}
+
+fn turn_at(points: &[Point], i: usize) -> f64 {
+    let count = points.len();
+    let u = points[i] - points[(i + count - 1) % count];
+    let v = points[(i + 1) % count] - points[i];
+    u.cross(v).atan2(u.dot(v)).abs()
+}
+
+/// Pixels blunt the corners. Puts each one where the lines through its two
+/// sides meet, so that squares stay square.
+fn sharpen(points: &[Point], kept: &[usize], corner: f64) -> Vec<Point> {
+    /// A corner never moves farther, in pixels.
+    const REACH: f64 = 2.0;
+    let rough: Vec<Point> = kept.iter().map(|i| points[*i]).collect();
+    let count = kept.len();
+    if count < 3 {
+        return rough;
+    }
+    let sides: Vec<Option<(Point, Vec2)>> = (0..count)
+        .map(|k| {
+            let (from, to) = (kept[k], kept[(k + 1) % count]);
+            let length = (to + points.len() - from) % points.len();
+            // The ends belong to the corners.
+            let skip = (length / 8).max(1);
+            let inner = (skip..=length.checked_sub(skip)?)
+                .map(|i| points[(from + i) % points.len()])
+                .collect::<Vec<_>>();
+            (inner.len() >= 4).then(|| fit(&inner))
+        })
+        .collect();
+    (0..count)
+        .map(|k| {
+            let old = rough[k];
+            let (Some((a, u)), Some((b, v))) = (sides[(k + count - 1) % count], sides[k]) else {
+                return old;
+            };
+            let cross = u.cross(v);
+            if turn_at(&rough, k) <= corner || cross.abs() < 0.2 {
+                return old;
+            }
+            let met = a + u * ((b - a).cross(v) / cross);
+            if met.distance(old) <= REACH { met } else { old }
+        })
+        .collect()
+}
+
+/// Line that passes best through the points: one of its points, and its
+/// direction.
+fn fit(points: &[Point]) -> (Point, Vec2) {
+    let count = points.len() as f64;
+    let mean = points.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / count;
+    let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+    for p in points {
+        let d = p.to_vec2() - mean;
+        xx += d.x * d.x;
+        xy += d.x * d.y;
+        yy += d.y * d.y;
+    }
+    let angle = 0.5 * (2.0 * xy).atan2(xx - yy);
+    (mean.to_point(), Vec2::from_angle(angle))
 }
 
 fn to_segment(p: Point, a: Point, b: Point) -> f64 {
@@ -254,11 +330,9 @@ fn round(
     let direction = |i: usize| {
         let before = points[(i + count - 1) % count];
         let after = points[(i + 1) % count];
-        let (u, v) = (points[i] - before, after - points[i]);
-        let turn = u.cross(v).atan2(u.dot(v)).abs();
         // The longer side weighs more, so that straight lines stay straight.
         let along = after - before;
-        (turn <= corner && along.hypot2() > 0.0).then(|| along.normalize())
+        (turn_at(points, i) <= corner && along.hypot2() > 0.0).then(|| along.normalize())
     };
     let directions: Vec<Option<Vec2>> = (0..count).map(direction).collect();
     path.move_to(place(points[0]));
@@ -342,14 +416,14 @@ mod tests {
             ))
         });
         let path = trace(&image, &TraceOptions::default()).unwrap();
-        assert!((area(&path) - 120.0).abs() < 0.5, "{}", area(&path));
+        assert!((area(&path) - 120.0).abs() < 0.1, "{}", area(&path));
         let corner = Point::new(-5.0, 6.0);
         let nearest = flatten(&path, 0.001)[0]
             .points
             .iter()
             .map(|p| p.distance(corner))
             .fold(f64::MAX, f64::min);
-        assert!(nearest < 0.06, "{nearest}");
+        assert!(nearest < 0.01, "{nearest}");
     }
 
     #[test]

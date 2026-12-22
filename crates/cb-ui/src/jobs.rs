@@ -4,6 +4,7 @@
 use cb_cam::{CamError, JobOptions, JobStats, Timeline, Toolpath, generate_toolpath, to_gcode};
 use cb_core::{CutMode, LayerId, ShapeId};
 use cb_mcp::Workspace;
+use eframe::egui::Context;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, channel};
 
@@ -89,6 +90,42 @@ impl JobTask {
                 None
             }
         }
+    }
+}
+
+/// Work of one window, done without freezing it.
+pub struct Background<T>(Option<Receiver<T>>);
+
+impl<T> Default for Background<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T: Send + 'static> Background<T> {
+    pub fn start(&mut self, ctx: &Context, work: impl FnOnce() -> T + Send + 'static) {
+        let (sender, receiver) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            // The window may be gone by then.
+            let _ = sender.send(work());
+            ctx.request_repaint();
+        });
+        self.0 = Some(receiver);
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub fn poll(&mut self) -> Option<T> {
+        let result = match self.0.as_ref()?.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        self.0 = None;
+        result
     }
 }
 

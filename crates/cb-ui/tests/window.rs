@@ -238,6 +238,9 @@ fn every_screen_draws() {
             Dialog::GridArray,
             Dialog::CircularArray,
             Dialog::QrCode,
+            Dialog::BoxMaker,
+            Dialog::Nest,
+            Dialog::Rotary,
             Dialog::MaterialTest,
             Dialog::MachineAssistant,
             Dialog::Bug,
@@ -560,4 +563,193 @@ fn the_first_start_keeps_its_mcp_token() {
         second.state.settings.mcp.token
     );
     desk.steps(1);
+}
+
+/// Dark disc and letter on light paper.
+fn logo() -> ImageData {
+    let pixels = (0..240 * 160)
+        .map(|i| {
+            let (x, y) = (f64::from(i % 240), f64::from(i / 240));
+            let ring = (x - 80.0).hypot(y - 80.0);
+            let bar = (150.0..200.0).contains(&x) && (30.0..130.0).contains(&y);
+            if (30.0..60.0).contains(&ring) || bar {
+                25
+            } else {
+                235
+            }
+        })
+        .collect();
+    ImageData::new(240, 160, 0.25, pixels).unwrap()
+}
+
+#[test]
+fn a_picture_becomes_an_outline() {
+    let mut desk = Desk::standard("trace");
+    desk.ask(Action::Show(Dialog::Trace));
+    assert!(!desk.harness.state().state.dialogs.is_open(Dialog::Trace));
+    desk.run(Command::add_image(LayerId::Cut(2), logo(), 150.0, 100.0));
+    desk.ask(Action::SelectAll);
+    desk.shot("trace-button");
+    assert!(desk.harness.query_by_label("Convertir en tracé…").is_some());
+    desk.ask(Action::Show(Dialog::Trace));
+    desk.wait(|app| app.state.dialogs.trace.is_ready());
+    desk.shot("trace");
+    desk.harness.get_by_label("Supprimer l'image").click();
+    desk.steps(2);
+    desk.harness.get_by_label("Créer le tracé").click();
+    desk.steps(3);
+    assert_eq!(desk.shapes(), 1);
+    let w = desk.harness.state().shared.clone();
+    let area = w.lock().project.shapes()[0].region().area();
+    // Ring of 30 to 60 px and bar of 50 by 100 px, at 0.25 mm per pixel.
+    let exact = (std::f64::consts::PI * 2700.0 + 5000.0) / 16.0;
+    assert!((area / exact - 1.0).abs() < 0.02, "{area} {exact}");
+    desk.ask(Action::Undo);
+    assert_eq!(desk.shapes(), 1, "the picture is back, in one step");
+}
+
+#[test]
+fn a_box_is_made_then_packed() {
+    let mut desk = Desk::standard("box");
+    desk.ask(Action::Show(Dialog::BoxMaker));
+    desk.shot("box");
+    desk.harness.get_by_label("Créer").click();
+    desk.steps(3);
+    assert_eq!(desk.shapes(), 6);
+    desk.ask(Action::Deselect);
+    desk.ask(Action::Show(Dialog::Nest));
+    desk.shot("nest");
+    desk.harness.get_by_label("Ranger").click();
+    desk.steps(1);
+    desk.wait(|app| !app.state.dialogs.nest.is_busy());
+    assert!(!desk.harness.state().state.dialogs.is_open(Dialog::Nest));
+    desk.shot("nested");
+    let app = desk.harness.state();
+    assert!(app.state.toasts.iter().any(|t| t.text.contains('6')));
+    let w = app.shared.lock();
+    let bed = w.project.bed.rect();
+    for shape in w.project.shapes() {
+        assert!(bed.contains_rect(shape.bounding_box()), "{}", shape.name);
+    }
+}
+
+#[test]
+fn the_rotary_blocks_what_would_spin_forever() {
+    let mut desk = Desk::standard("rotary");
+    desk.sample();
+    desk.ask(Action::Show(Dialog::Rotary));
+    desk.harness
+        .get_by_label("Rotatif branché à la place de Y")
+        .click();
+    desk.steps(2);
+    desk.shot("rotary");
+    desk.harness.key_press(Key::Escape);
+    desk.steps(2);
+    desk.harness.get_by_label("Simuler").click();
+    desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    let home = desk.harness.get_by_label("Origine");
+    assert!(home.accesskit_node().is_disabled());
+    let app = desk.harness.state();
+    let options = app.shared.lock().job_options(None);
+    assert!(options.rotary.is_some() && options.validate().is_ok());
+    desk.shot("rotary-on");
+}
+
+#[test]
+fn an_interrupted_job_is_resumed_after_a_restart() {
+    let mut desk = Desk::standard("resume");
+    let shapes = (0..12)
+        .map(|i| {
+            NewShape::rect(
+                LayerId::DEFAULT,
+                10.0 + 20.0 * f64::from(i),
+                10.0,
+                12.0,
+                60.0,
+            )
+        })
+        .collect();
+    desk.run(Command::AddShapes { shapes });
+    let start = |desk: &mut Desk| {
+        desk.harness.get_by_label("Simuler").click();
+        desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    };
+    start(&mut desk);
+    desk.harness.get_by_label("Démarrer").click();
+    desk.wait(|app| app.state.dialogs.ready.is_some());
+    desk.harness
+        .get_all_by_label("Démarrer")
+        .last()
+        .unwrap()
+        .click();
+    desk.wait(|app| {
+        let w = app.shared.lock();
+        w.controller.position().is_some_and(|p| p[0] > 40.0)
+    });
+    assert!(
+        desk.harness
+            .query_by_label("Reprendre le travail…")
+            .is_none()
+    );
+    // The cable is pulled.
+    desk.harness.state().shared.lock().controller.disconnect();
+    desk.steps(3);
+    assert!(
+        desk.harness
+            .query_by_label("Reprendre le travail…")
+            .is_some()
+    );
+    desk.shot("interrupted");
+
+    // The next start of the program finds it again.
+    let folder = desk.folder.clone();
+    let context = desk.harness.ctx.clone();
+    *desk.harness.state_mut() = App::new(&context, Folder::at(&folder), None);
+    desk.steps(3);
+    start(&mut desk);
+    desk.harness.get_by_label("Reprendre le travail…").click();
+    desk.steps(3);
+    desk.shot("resume");
+    desk.harness.get_by_label("Reprendre maintenant").click();
+    desk.steps(2);
+    let app = desk.harness.state();
+    assert!(app.shared.lock().controller.state().is_busy());
+    assert!(
+        app.state
+            .unfinished
+            .as_ref()
+            .is_some_and(|job| job.is_active())
+    );
+    desk.harness.state().shared.lock().controller.disconnect();
+    desk.steps(2);
+    desk.harness.get_by_label("Oublier").click();
+    desk.steps(2);
+    assert!(desk.harness.state().state.unfinished.is_none());
+    assert!(!folder.join("unfinished.gcode").exists());
+}
+
+#[test]
+fn a_finished_job_leaves_nothing_behind() {
+    let mut desk = Desk::standard("finished");
+    desk.run(Command::add(NewShape::rect(
+        LayerId::DEFAULT,
+        2.0,
+        2.0,
+        3.0,
+        3.0,
+    )));
+    desk.harness.get_by_label("Simuler").click();
+    desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    desk.harness.get_by_label("Démarrer").click();
+    desk.wait(|app| app.state.dialogs.ready.is_some());
+    desk.harness
+        .get_all_by_label("Démarrer")
+        .last()
+        .unwrap()
+        .click();
+    desk.wait(|app| app.shared.lock().controller.finished_jobs() == 1);
+    assert!(desk.harness.state().state.unfinished.is_none());
+    for name in ["unfinished.gcode", "unfinished.json"] {
+        assert!(!desk.folder.join(name).exists(), "{name}");
+    }
 }

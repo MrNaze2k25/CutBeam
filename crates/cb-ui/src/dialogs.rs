@@ -8,12 +8,15 @@ use crate::jobs::Job;
 use crate::machine_panels::{
     choose_profile, confidence_note, connect, port_combo, profile_picker, simulate, stats_grid,
 };
+use crate::making::{self, NestForm, TraceForm};
 use crate::state::{AfterSave, State, Tone};
 use crate::theme;
+use crate::unfinished;
 use crate::widgets::{Number, call_it, form, length, number, row, strong_button, whole};
 use cb_cam::MaterialTest;
 use cb_controller::online::{OnlineError, fetch_catalog, search_url};
 use cb_controller::{Catalog, ControllerState, PortInfo};
+use cb_core::boxes::BoxOptions;
 use cb_core::kurbo::BezPath;
 use cb_core::{Command, NewShape, OffsetCorner, ShapeKind, TextShape};
 use cb_mcp::Workspace;
@@ -74,6 +77,9 @@ pub struct Dialogs {
     pub grid: GridForm,
     pub circular: CircularForm,
     pub qr: QrForm,
+    pub trace: TraceForm,
+    pub box_options: BoxOptions,
+    pub nest: NestForm,
     pub test: MaterialTest,
     pub assistant: Assistant,
     pub feedback: Draft,
@@ -114,6 +120,9 @@ impl Default for Dialogs {
                 text: String::new(),
                 size: 30.0,
             },
+            trace: TraceForm::default(),
+            box_options: BoxOptions::default(),
+            nest: NestForm::default(),
             test: MaterialTest::default(),
             assistant: Assistant::default(),
             feedback: Draft::default(),
@@ -228,6 +237,11 @@ fn content(ui: &mut Ui, dialog: Dialog, state: &mut State, w: &mut Workspace) {
         Dialog::GridArray => grid(ui, state, w),
         Dialog::CircularArray => circular(ui, state, w),
         Dialog::QrCode => qr(ui, state, w),
+        Dialog::Trace => making::trace_window(ui, state, w),
+        Dialog::BoxMaker => making::box_window(ui, state, w),
+        Dialog::Nest => making::nest_window(ui, state, w),
+        Dialog::Rotary => making::rotary_window(ui, state, w),
+        Dialog::Resume => unfinished::window(ui, state, w),
         Dialog::TextEditor => text_editor(ui, state, w),
         Dialog::Bug | Dialog::Idea | Dialog::Review => {
             ui.set_width(feedback::WINDOW_SIZE.x);
@@ -239,7 +253,7 @@ fn content(ui: &mut Ui, dialog: Dialog, state: &mut State, w: &mut Workspace) {
 }
 
 /// Runs the command of a form and closes it when it worked.
-fn finish(state: &mut State, w: &mut Workspace, dialog: Dialog, command: Command) {
+pub fn finish(state: &mut State, w: &mut Workspace, dialog: Dialog, command: Command) {
     let revision = w.registry.revision();
     state.run_and_select(w, command);
     if w.registry.revision() != revision {
@@ -788,6 +802,14 @@ fn confirm_start(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
             let text = RichText::new(warning.explain(lang)).color(theme::AMBER);
             ui.add(egui::Label::new(text).wrap());
         }
+        if job.options.rotary.is_some() {
+            let text = lang.t(
+                "Mode rotatif activé : le moteur Y fait tourner l'objet.",
+                "Rotary mode is on: the Y motor turns the object.",
+            );
+            let text = RichText::new(text).color(theme::AMBER);
+            ui.add(egui::Label::new(text).wrap());
+        }
         ui.separator();
         let text = if w.controller.is_simulated() {
             lang.t(
@@ -817,9 +839,7 @@ fn confirm_start(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
     match choice {
         None => state.dialogs.ready = Some(job),
         Some(true) => {
-            if let Err(e) = w.controller.start_job(&job.gcode) {
-                state.problem(&e);
-            }
+            unfinished::start(state, w, job.gcode);
         }
         Some(false) => {}
     }

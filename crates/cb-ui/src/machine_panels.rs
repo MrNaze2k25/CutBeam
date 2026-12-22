@@ -115,6 +115,7 @@ pub fn laser(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     ui.separator();
     connection(ui, state, w);
     ui.separator();
+    crate::unfinished::banner(ui, state);
     job_buttons(ui, state, w);
     ui.separator();
     job_options(ui, state, w);
@@ -162,7 +163,9 @@ fn job_buttons(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         {
             frame(state, w);
         }
-        let can_home = ready || matches!(machine, ControllerState::Alarm(_));
+        // The rotary would turn without ever finding a switch.
+        let can_home =
+            (ready || matches!(machine, ControllerState::Alarm(_))) && !w.settings.rotary.enabled;
         let home = egui::Button::new(lang.t("Origine", "Home"));
         if ui.add_enabled(can_home, home).clicked() {
             let result = w.controller.home();
@@ -298,8 +301,22 @@ fn job_options(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         LayerOrder::EngraveFirst => lang.t("Gravures d'abord", "Engrave first"),
         LayerOrder::ByNumber => lang.t("Par numéro", "By number"),
     };
+    let rotary = w.settings.rotary.enabled;
+    if rotary {
+        let diameter = state.unit().show(w.settings.rotary.object_diameter_mm);
+        let text = lang.t("Rotatif, Ø", "Rotary, Ø");
+        let text = format!("{text} {diameter:.1} {}…", state.unit().name());
+        let button = egui::Button::new(RichText::new(text).color(theme::AMBER));
+        if ui.add(button).clicked() {
+            state.ask(Action::Show(Dialog::Rotary));
+        }
+    }
     form("job").show(ui, |ui| {
         row(ui, lang.t("Départ", "Start from"), |ui| {
+            if rotary {
+                ui.label(start_name(StartMode::CurrentPosition));
+                return;
+            }
             let shown = start_name(w.settings.start);
             let name = lang.t("Départ", "Start from");
             combo(ui, "start", name, 150.0, shown, |ui| {
@@ -308,7 +325,7 @@ fn job_options(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                 }
             });
         });
-        if w.settings.start == StartMode::CurrentPosition {
+        if rotary || w.settings.start == StartMode::CurrentPosition {
             row(ui, lang.t("Sous la tête", "Under the head"), |ui| {
                 let mut anchor = (w.settings.anchor.x, w.settings.anchor.y);
                 let hint = lang.t(
@@ -486,8 +503,19 @@ pub fn moves(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         .jog_speed_mm_min
         .min(w.settings.max_speed_mm_min);
     let result = match go {
+        Some((0.0, 0.0)) if w.settings.rotary.enabled => {
+            let text = lang.t(
+                "Prise d'origine bloquée : le rotatif tournerait sans fin.",
+                "Homing is blocked: the rotary would turn without end.",
+            );
+            state.toast(Tone::Bad, text);
+            Ok(())
+        }
         Some((0.0, 0.0)) => w.controller.home(),
-        Some((x, y)) => w.controller.jog_by(x * step * sx, y * step * sy, speed),
+        Some((x, y)) => {
+            let (dx, dy) = (x * step * sx, y * step * sy * options.y_scale());
+            w.controller.jog_by(dx, dy, speed)
+        }
         None => Ok(()),
     };
     report(state, result);

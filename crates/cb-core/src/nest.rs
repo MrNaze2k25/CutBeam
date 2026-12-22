@@ -210,7 +210,7 @@ fn draw(region: &Region, corner: Point, cell: f64, width: usize, height: usize) 
         .map(|mut line| {
             let mut bits = vec![0_u64; width.div_ceil(64)];
             line.sort_by(f64::total_cmp);
-            for pair in line.chunks_exact(2) {
+            for pair in line.as_chunks::<2>().0 {
                 let column = |x: f64| ((x - corner.x) / cell - 0.5).ceil().max(0.0) as usize;
                 for x in column(pair[0])..column(pair[1]).min(width) {
                     bits[x / 64] |= 1 << (x % 64);

@@ -92,6 +92,11 @@ pub fn menu(ui: &mut Ui, state: &mut State) {
                         A::Show(Dialog::CircularArray),
                         A::Show(Dialog::QrCode),
                     ],
+                    &[
+                        A::Show(Dialog::Trace),
+                        A::Show(Dialog::BoxMaker),
+                        A::Show(Dialog::Nest),
+                    ],
                 ],
             ),
             (
@@ -120,6 +125,7 @@ pub fn menu(ui: &mut Ui, state: &mut State) {
                     &[
                         A::Show(Dialog::MachineAssistant),
                         A::Show(Dialog::MaterialTest),
+                        A::Show(Dialog::Rotary),
                     ],
                     &[A::Tool(Tool::MoveLaser)],
                     &[A::ToggleMcp],

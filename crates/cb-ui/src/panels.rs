@@ -1,6 +1,7 @@
 //! Panels on the right, which can be moved and stacked. This file holds the
 //! ones about the drawing; `machine_panels` holds the ones about the machine.
 
+use crate::actions::{Action, Dialog};
 use crate::i18n::{dither_name, mode_name};
 use crate::icons::{Icon, IconButton};
 use crate::machine_panels;
@@ -318,6 +319,10 @@ fn picture_editor(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     let before = image.clone();
     ui.separator();
     ui.strong(lang.t("Image sélectionnée", "Selected picture"));
+    let label = lang.t("Convertir en tracé…", "Convert to an outline…");
+    if ui.button(label).clicked() {
+        state.ask(Action::Show(Dialog::Trace));
+    }
     form("picture").show(ui, |ui| {
         row(ui, lang.t("Tramage", "Dithering"), |ui| {
             combo(

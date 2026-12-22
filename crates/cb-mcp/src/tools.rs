@@ -957,7 +957,9 @@ struct Jog {
 }
 
 fn jog(a: &Jog, w: &mut Workspace) -> Answer {
-    let (sx, sy) = w.job_options(None).axis_signs();
+    let options = w.job_options(None);
+    let (sx, sy) = options.axis_signs();
+    let sy = sy * options.y_scale();
     let speed = a
         .speed_mm_min
         .unwrap_or(3000.0)

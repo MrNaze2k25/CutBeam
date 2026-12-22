@@ -30,6 +30,11 @@ pub enum Dialog {
     GridArray,
     CircularArray,
     QrCode,
+    Trace,
+    BoxMaker,
+    Nest,
+    Rotary,
+    Resume,
     TextEditor,
     Bug,
     Idea,
@@ -107,7 +112,7 @@ const fn info(
 
 impl Action {
     /// Actions that can have a shortcut, in the order of the settings page.
-    pub const ALL: [Action; 65] = [
+    pub const ALL: [Action; 69] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -168,6 +173,10 @@ impl Action {
         Self::Show(Dialog::GridArray),
         Self::Show(Dialog::CircularArray),
         Self::Show(Dialog::QrCode),
+        Self::Show(Dialog::Trace),
+        Self::Show(Dialog::BoxMaker),
+        Self::Show(Dialog::Nest),
+        Self::Show(Dialog::Rotary),
         Self::Show(Dialog::Bug),
         Self::Show(Dialog::Idea),
         Self::Show(Dialog::Review),
@@ -473,6 +482,19 @@ impl Action {
                     "Alt+C",
                 ),
                 Dialog::QrCode => info("qr_code", "Code QR…", "QR code…", Some(I::QrCode), "Alt+Q"),
+                Dialog::Trace => info("trace", "Image en tracé…", "Picture to outline…", None, ""),
+                Dialog::BoxMaker => info("box_maker", "Créer une boîte…", "Make a box…", None, ""),
+                Dialog::Nest => info(
+                    "nest",
+                    "Placement automatique…",
+                    "Automatic nesting…",
+                    None,
+                    "",
+                ),
+                Dialog::Rotary => info("rotary", "Mode rotatif…", "Rotary mode…", None, ""),
+                Dialog::Resume => {
+                    info("resume", "Reprendre un travail…", "Resume a job…", None, "")
+                }
                 Dialog::TextEditor => info(
                     "text_editor",
                     "Modifier le texte…",

@@ -15,9 +15,14 @@ A laser can blind you and start a fire. Wear goggles made for the wavelength of 
 - Draws lines, rectangles, ellipses, polygons, stars, text and QR codes, with node editing, tabs, offsets, welding, subtraction and arrays.
 - Opens SVG, DXF, PNG, JPG and BMP files. Exports SVG, DXF and G-code.
 - Has 24 cut layers and two guide layers that never reach the laser.
+- Turns a picture into outlines to cut or fill.
+- Makes finger-jointed boxes from their sizes and the thickness of the sheet.
+- Packs parts on the bed to save material, with small parts inside the holes of others.
 - Follows outlines, fills areas in sweeps or rings, and engraves photos with five kinds of dithering. Kerf compensation keeps parts at their drawn size.
 - Plays the job in a preview, with the estimated time.
 - Talks to GRBL, grblHAL, FluidNC and Marlin controllers over USB serial, and includes a simulator so you can try everything without a machine.
+- Engraves round objects with a rotary attachment, chuck or rollers, plugged in place of the Y motor.
+- Resumes a job after a power cut, a pulled cable or a stop.
 - Prints serial numbers, dates and CSV columns in texts.
 
 Projects are saved as `.cutbeam` files, which are plain JSON.
