@@ -10,12 +10,14 @@ mod line;
 pub mod material_test;
 mod options;
 mod raster;
+mod resume;
 pub mod stats;
 mod toolpath;
 
 pub use gcode::{GCodeDialect, frame_gcode, to_gcode};
 pub use material_test::MaterialTest;
-pub use options::{Anchor, JobOptions, LayerOrder, PowerMode, StartMode};
+pub use options::{Anchor, JobOptions, LayerOrder, PowerMode, Rotary, RotaryKind, StartMode};
+pub use resume::Program;
 pub use stats::{JobStats, Timeline};
 pub use toolpath::{Block, CutSegment, Move, RapidMove, Toolpath, Warning, generate_toolpath};
 

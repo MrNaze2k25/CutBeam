@@ -111,6 +111,12 @@ impl Explain for Warning {
                     "Part of the job is outside the bed.",
                 )
                 .into(),
+            Self::LongerThanTurn => lang
+                .t(
+                    "Le dessin est plus long que le tour de l'objet : il se recouvrira.",
+                    "The drawing is longer than one turn of the object: it will overlap.",
+                )
+                .into(),
             Self::OpenLinesIgnored(layer) => match lang {
                 Lang::Fr => format!("{layer} : les lignes ouvertes ne peuvent pas être remplies."),
                 Lang::En => format!("{layer}: open lines cannot be filled."),

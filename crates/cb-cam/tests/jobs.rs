@@ -467,3 +467,56 @@ fn material_test_uses_every_setting() {
     let bad = MaterialTest { columns: 0, ..test };
     assert!(bad.toolpath(0.0, 0.0, &options).is_err());
 }
+
+#[test]
+fn a_rotary_turns_the_drawing_around_the_object() {
+    let mut job = Job::new(CutMode::Line);
+    job.rect(LayerId::DEFAULT, 50.0, 20.0, 30.0, 40.0);
+    let mut options = job.options();
+    options.start = StartMode::CurrentPosition;
+    options.anchor = Anchor { x: 0, y: 0 };
+    let rotary = Rotary {
+        enabled: true,
+        object_diameter_mm: 80.0,
+        travel_per_turn_mm: 360.0,
+        ..Rotary::default()
+    };
+    // 40 mm of a turn of 251.3 mm is 57.3 degrees.
+    let turn = 40.0 / (std::f64::consts::PI * 80.0) * 360.0;
+    options.rotary = Some(rotary.clone());
+    let toolpath = generate_toolpath(&job.project, &options).unwrap();
+    assert!(toolpath.warnings.is_empty());
+    let gcode = to_gcode(&toolpath, &options).unwrap();
+    let burnt = Reader::run(&gcode).bounds();
+    assert!(same_box(burnt, Rect::new(0.0, 0.0, 30.0, turn), 2e-3));
+    // Same speed on the surface: the Y motor goes faster, X does not.
+    let speed = job
+        .project
+        .layer(LayerId::DEFAULT)
+        .unwrap()
+        .speed_mm_per_min;
+    let feed = |start: &str| -> f64 {
+        let line = gcode.lines().find(|l| l.starts_with(start)).unwrap();
+        line.split('F').nth(1).unwrap().parse().unwrap()
+    };
+    assert!(close(feed("G1 X30 "), speed, 0.01));
+    assert!(close(feed("G1 Y"), speed * turn / 40.0, 0.01));
+
+    // Rollers drive the surface: the size of the object does not matter.
+    options.rotary = Some(Rotary {
+        kind: RotaryKind::Rollers,
+        roller_diameter_mm: 20.0,
+        travel_per_turn_mm: 20.0 * std::f64::consts::PI,
+        object_diameter_mm: 10.0,
+        reversed: true,
+        ..rotary
+    });
+    let toolpath = generate_toolpath(&job.project, &options).unwrap();
+    assert_eq!(toolpath.warnings, [Warning::LongerThanTurn]);
+    let burnt = Reader::run(&to_gcode(&toolpath, &options).unwrap()).bounds();
+    assert!(same_box(burnt, Rect::new(0.0, -40.0, 30.0, 0.0), 2e-3));
+
+    // There is no origin on a turning object.
+    options.start = StartMode::Absolute;
+    assert!(generate_toolpath(&job.project, &options).is_err());
+}

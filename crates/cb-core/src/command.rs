@@ -928,6 +928,15 @@ impl Command {
         Self::add(NewShape::new(layer, ShapeKind::Image(image)).at(x, y))
     }
 
+    /// Adds the outline drawn from a picture, and removes the picture if asked.
+    pub fn traced(picture: ShapeId, outline: NewShape, delete_picture: bool) -> Self {
+        let mut commands = vec![Self::add(outline)];
+        if delete_picture {
+            commands.push(Self::DeleteShapes { ids: vec![picture] });
+        }
+        Self::Batch { commands }
+    }
+
     pub fn translate(ids: Vec<ShapeId>, dx: f64, dy: f64) -> Self {
         Self::transform(ids, Affine::translate((dx, dy)))
     }

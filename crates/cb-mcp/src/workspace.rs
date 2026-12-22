@@ -1,7 +1,7 @@
 //! State shared by the interface and the server.
 
 use cb_cam::{
-    Anchor, CamError, GCodeDialect, JobOptions, LayerOrder, PowerMode, StartMode, Toolpath,
+    Anchor, CamError, GCodeDialect, JobOptions, LayerOrder, PowerMode, Rotary, StartMode, Toolpath,
     generate_toolpath, to_gcode,
 };
 use cb_controller::{
@@ -29,6 +29,7 @@ pub struct JobSettings {
     pub order: LayerOrder,
     pub return_home: bool,
     pub tolerance_mm: f64,
+    pub rotary: Rotary,
 }
 
 impl Default for JobSettings {
@@ -45,6 +46,7 @@ impl Default for JobSettings {
             order: LayerOrder::EngraveFirst,
             return_home: true,
             tolerance_mm: 0.01,
+            rotary: Rotary::default(),
         }
     }
 }
@@ -144,7 +146,13 @@ impl Workspace {
             },
             power_mode: s.power_mode,
             s_max: s.s_max,
-            start: s.start,
+            // Turning has no origin to come back to.
+            start: if s.rotary.enabled {
+                StartMode::CurrentPosition
+            } else {
+                s.start
+            },
+            rotary: s.rotary.enabled.then(|| s.rotary.clone()),
             anchor: s.anchor,
             order: s.order,
             rapid_speed_mm_min: s.max_speed_mm_min,

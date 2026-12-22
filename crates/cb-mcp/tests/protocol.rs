@@ -422,3 +422,36 @@ fn the_port_is_free_again_after_a_stop() {
     assert_ne!(new_token(), new_token());
     assert_eq!(new_token().len(), 32);
 }
+
+#[test]
+fn boxes_nesting_and_tracing() {
+    let c = Client::new(EDIT);
+    let size = json!({"width_mm": 60, "depth_mm": 50, "height_mm": 40, "thickness_mm": 3});
+    let made = c.call("add_box", size).unwrap();
+    assert_eq!(made["created"].as_array().unwrap().len(), 6);
+    let packed = c.call("nest_shapes", json!({"spacing_mm": 1})).unwrap();
+    assert_eq!(packed, json!({"parts": 6, "outside_the_bed": 0}));
+    assert_eq!(c.call("undo", json!({})).unwrap()["changed"], true);
+
+    // A dark square of 20 mm in a light picture of 40 mm.
+    let pixels = (0..40 * 40)
+        .map(|i| {
+            let inside = |v: i32| (10..30).contains(&v);
+            if inside(i % 40) && inside(i / 40) {
+                20
+            } else {
+                230
+            }
+        })
+        .collect();
+    let image = cb_core::ImageData::new(40, 40, 1.0, pixels).unwrap();
+    let command = cb_core::Command::add_image(cb_core::LayerId::Cut(2), image, 100.0, 80.0);
+    let id = c.workspace.lock().execute(command).unwrap().created[0];
+    let args = json!({"id": id, "layer": "L03", "delete_image": true});
+    let traced = c.call("trace_image", args).unwrap()["created"][0].clone();
+    let bounds = c.call("measure_bounds", json!({"ids": [traced]})).unwrap();
+    let near = |key: &str, v: f64| (bounds["bounds"][key].as_f64().unwrap() - v).abs() < 0.2;
+    assert!(near("width", 20.0) && near("x_min", 90.0) && near("y_min", 70.0));
+    assert!(c.call("trace_image", json!({"id": traced})).is_err());
+    assert!(c.call("measure_bounds", json!({"ids": [id]})).is_err());
+}

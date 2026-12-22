@@ -70,6 +70,8 @@ pub enum Warning {
     OutsideBed,
     /// The layer has open lines that a fill cannot use.
     OpenLinesIgnored(LayerId),
+    /// The drawing is longer than one turn of the rotary.
+    LongerThanTurn,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -219,6 +221,11 @@ pub(crate) fn finish(mut toolpath: Toolpath, options: &JobOptions) -> Result<Too
     let outside = work.x0 < bed.x0 || work.y0 < bed.y0 || work.x1 > bed.x1 || work.y1 > bed.y1;
     if outside && options.start == StartMode::Absolute {
         toolpath.warnings.push(Warning::OutsideBed);
+    }
+    if let (Some(rotary), Some(burnt)) = (&options.rotary, toolpath.burn_bounds())
+        && burnt.height() > rotary.circumference_mm() + 0.01
+    {
+        toolpath.warnings.push(Warning::LongerThanTurn);
     }
     Ok(toolpath)
 }

@@ -1,6 +1,7 @@
 //! Boxes cut from flat sheets, held by finger joints.
 
 use crate::geom::{FillRule, Polyline, Region, RegionOp};
+use crate::{BedConfig, Command, LayerId, NewShape};
 use kurbo::{BezPath, Point, Rect};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -210,6 +211,32 @@ fn panel(w: f64, h: f64, edges: [Edge; 4], o: &BoxOptions) -> Result<BezPath, Bo
         return Err(BoxError::TooSmall);
     }
     Ok(result.to_bezpath())
+}
+
+/// Panels in rows from the top left of the bed, ready to add.
+pub fn lay_out(
+    panels: &[Panel],
+    bed: &BedConfig,
+    layer: LayerId,
+    name: impl Fn(Side) -> String,
+) -> Command {
+    const GAP: f64 = 5.0;
+    let (mut x, mut top, mut row) = (GAP, bed.height_mm - GAP, 0.0_f64);
+    let shapes = panels
+        .iter()
+        .map(|p| {
+            if x > GAP && x + p.width_mm > bed.width_mm {
+                (x, top, row) = (GAP, top - row - GAP, 0.0);
+            }
+            let mut shape = NewShape::path(layer, p.path.clone())
+                .at(x + p.width_mm / 2.0, top - p.height_mm / 2.0);
+            shape.name = name(p.side);
+            x += p.width_mm + GAP;
+            row = row.max(p.height_mm);
+            shape
+        })
+        .collect();
+    Command::AddShapes { shapes }
 }
 
 #[cfg(test)]

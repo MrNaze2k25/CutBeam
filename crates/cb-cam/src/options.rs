@@ -58,6 +58,70 @@ pub enum LayerOrder {
     ByNumber,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RotaryKind {
+    /// Holds the object by one end and turns it.
+    #[default]
+    Chuck,
+    /// The object lies on turning rollers.
+    Rollers,
+}
+
+/// Attachment that turns a round object, plugged in place of the Y motor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rotary {
+    pub enabled: bool,
+    pub kind: RotaryKind,
+    pub object_diameter_mm: f64,
+    pub roller_diameter_mm: f64,
+    /// Y distance that makes the chuck, or a roller, turn once.
+    pub travel_per_turn_mm: f64,
+    pub reversed: bool,
+}
+
+impl Default for Rotary {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            kind: RotaryKind::Chuck,
+            object_diameter_mm: 70.0,
+            roller_diameter_mm: 20.0,
+            travel_per_turn_mm: 40.0,
+            reversed: false,
+        }
+    }
+}
+
+impl Rotary {
+    /// Length of the drawing that goes once around the object.
+    pub fn circumference_mm(&self) -> f64 {
+        std::f64::consts::PI * self.object_diameter_mm
+    }
+
+    /// Y distance to ask for one millimetre on the surface of the object. It
+    /// moves with the rollers, whatever its own size.
+    pub fn y_scale(&self) -> f64 {
+        let turning = match self.kind {
+            RotaryKind::Chuck => self.object_diameter_mm,
+            RotaryKind::Rollers => self.roller_diameter_mm,
+        };
+        let scale = self.travel_per_turn_mm / (std::f64::consts::PI * turning);
+        if self.reversed { -scale } else { scale }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        [
+            self.object_diameter_mm,
+            self.roller_diameter_mm,
+            self.travel_per_turn_mm,
+        ]
+        .iter()
+        .all(|v| (0.5..=10_000.0).contains(v))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobOptions {
     pub dialect: GCodeDialect,
@@ -77,6 +141,8 @@ pub struct JobOptions {
     pub return_home: bool,
     /// Largest gap between a curve and the moves that follow it.
     pub tolerance_mm: f64,
+    /// Such a job always starts from the current position.
+    pub rotary: Option<Rotary>,
 }
 
 impl JobOptions {
@@ -94,6 +160,7 @@ impl JobOptions {
             only: None,
             return_home: true,
             tolerance_mm: cb_core::geom::DEFAULT_TOLERANCE_MM,
+            rotary: None,
         }
     }
 
@@ -113,6 +180,11 @@ impl JobOptions {
         }
         if !self.bed.is_valid() {
             return Err(CamError::BadOption("bed"));
+        }
+        if let Some(rotary) = &self.rotary
+            && !(rotary.is_valid() && self.start == StartMode::CurrentPosition)
+        {
+            return Err(CamError::BadOption("rotary"));
         }
         Ok(())
     }
@@ -152,6 +224,11 @@ impl JobOptions {
         let zero = self.zero_on_bed();
         let (sx, sy) = self.axis_signs();
         Point::new(zero.x + p.x * sx, zero.y + p.y * sy)
+    }
+
+    /// Machine Y for one millimetre of drawing: 1 without a rotary.
+    pub fn y_scale(&self) -> f64 {
+        self.rotary.as_ref().map_or(1.0, Rotary::y_scale)
     }
 
     /// Bed point used as program zero.

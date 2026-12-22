@@ -22,6 +22,7 @@ struct Writer<'a> {
     out: String,
     options: &'a JobOptions,
     zero: Point,
+    at: Point,
     x: String,
     y: String,
     feed: String,
@@ -29,7 +30,7 @@ struct Writer<'a> {
 }
 
 /// Fixed point with three decimals and no trailing zeros.
-fn number(v: f64) -> String {
+pub(crate) fn number(v: f64) -> String {
     let mut text = format!("{v:.3}");
     let kept = text.trim_end_matches('0').trim_end_matches('.').len();
     text.truncate(kept);
@@ -42,6 +43,7 @@ impl<'a> Writer<'a> {
             out: String::new(),
             options,
             zero,
+            at: zero,
             x: String::new(),
             y: String::new(),
             feed: String::new(),
@@ -89,7 +91,17 @@ impl<'a> Writer<'a> {
 
     /// Writes a move with only the words that changed.
     fn travel(&mut self, word: &str, to: Point, power_pct: f64, feed: Option<f64>) {
-        let p = self.options.to_machine(to, self.zero);
+        let scale = self.options.y_scale();
+        let mut p = self.options.to_machine(to, self.zero);
+        p.y *= scale;
+        let step = to - self.at;
+        // The speed is the one on the drawing, not the one of the motors.
+        let stretch = if step.hypot2() > 0.0 {
+            step.x.hypot(step.y * scale) / step.hypot()
+        } else {
+            1.0
+        };
+        let feed = feed.map(|f| (f * stretch).max(1.0));
         let (x, y) = (number(p.x), number(p.y));
         // Rounding up must not go over the maximum.
         let s = number((power_pct / 100.0 * self.options.s_max).round());
@@ -114,6 +126,7 @@ impl<'a> Writer<'a> {
             let _ = write!(line, " F{feed}");
             self.feed = feed;
         }
+        self.at = to;
         (self.x, self.y) = (x, y);
         self.line(&line);
     }

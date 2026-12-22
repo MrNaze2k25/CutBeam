@@ -3,8 +3,11 @@
 use crate::server::Permissions;
 use crate::workspace::{Workspace, layer_for_material};
 use cb_cam::{JobStats, Warning};
+use cb_core::boxes::{BoxOptions, lay_out, panels};
 use cb_core::kurbo::{Affine, BezPath, Point, Rect};
+use cb_core::nest::{NestOptions, nest};
 use cb_core::shape::scale_around;
+use cb_core::trace::{TraceOptions, best_threshold, trace};
 use cb_core::{
     BooleanOp, Command, LayerId, NewShape, OffsetCorner, ShapeId, ShapeKind, TextShape, TextSpec,
 };
@@ -215,6 +218,59 @@ const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "trace_image",
+        access: Access::Edit,
+        description: "Draws the outlines of the dark areas of a picture, as a path to cut or fill. Without a threshold, the best one is chosen.",
+        schema: || {
+            (
+                json!({
+                    "id": {"type": "integer", "minimum": 1},
+                    "layer": layer_schema(),
+                    "threshold": {"type": "integer", "minimum": 0, "maximum": 254},
+                    "smoothing": {"type": "number", "minimum": 0, "maximum": 1},
+                    "ignore_spots_px": {"type": "number", "minimum": 0},
+                    "delete_image": {"type": "boolean"}
+                }),
+                json!(["id"]),
+            )
+        },
+    },
+    Tool {
+        name: "add_box",
+        access: Access::Edit,
+        description: "Adds the panels of a finger-jointed box, laid out side by side.",
+        schema: || {
+            let mm = json!({"type": "number", "exclusiveMinimum": 0});
+            (
+                json!({
+                    "width_mm": mm, "depth_mm": mm, "height_mm": mm,
+                    "thickness_mm": mm, "finger_mm": mm,
+                    "tightness_mm": {"type": "number", "minimum": -1, "maximum": 1},
+                    "inside": {"type": "boolean", "description": "the sizes are those of the inside"},
+                    "lid": {"type": "boolean"},
+                    "layer": layer_schema()
+                }),
+                json!(["width_mm", "depth_mm", "height_mm", "thickness_mm"]),
+            )
+        },
+    },
+    Tool {
+        name: "nest_shapes",
+        access: Access::Edit,
+        description: "Packs parts on the bed to save material. Shapes on top of each other move together. Without ids, packs everything.",
+        schema: || {
+            (
+                json!({
+                    "ids": ids_schema(),
+                    "spacing_mm": {"type": "number", "minimum": 0},
+                    "margin_mm": {"type": "number", "minimum": 0},
+                    "rotate": {"type": "boolean"}
+                }),
+                json!([]),
+            )
+        },
+    },
+    Tool {
         name: "undo",
         access: Access::Edit,
         description: "Reverts the last change, whoever made it.",
@@ -413,6 +469,9 @@ pub(crate) fn run(name: &str, args: Value, w: &mut Workspace) -> Answer {
                 },
             )
         }
+        "trace_image" => trace_image(&arguments(args)?, w),
+        "add_box" => add_box(&arguments(args)?, w),
+        "nest_shapes" => nest_shapes(&arguments(args)?, w),
         "undo" => {
             let Nothing {} = arguments(args)?;
             Ok(json!({"changed": w.undo()}))
@@ -580,6 +639,9 @@ fn job_stats(args: Ids, w: &Workspace) -> Answer {
         .iter()
         .map(|w| match w {
             Warning::OutsideBed => "part of the job is outside the bed".to_owned(),
+            Warning::LongerThanTurn => {
+                "the drawing is longer than one turn of the rotary".to_owned()
+            }
             Warning::OpenLinesIgnored(l) => format!("open lines of layer {l} cannot be filled"),
         })
         .collect();
@@ -734,6 +796,91 @@ fn transform(a: Transform, w: &mut Workspace) -> Answer {
         * Affine::rotate_about(a.rotate_deg.to_radians(), center)
         * scale_around(center, a.scale_x.unwrap_or(1.0), a.scale_y.unwrap_or(1.0));
     execute(w, Command::transform(a.ids, affine))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TraceImage {
+    id: ShapeId,
+    layer: Option<LayerId>,
+    threshold: Option<u8>,
+    smoothing: Option<f64>,
+    ignore_spots_px: Option<f64>,
+    #[serde(default)]
+    delete_image: bool,
+}
+
+fn trace_image(a: &TraceImage, w: &mut Workspace) -> Answer {
+    let shape = w.project.shape(a.id).ok_or("this shape does not exist")?;
+    let ShapeKind::Image(image) = &shape.kind else {
+        return Err("this shape is not a picture".into());
+    };
+    let base = TraceOptions::default();
+    let options = TraceOptions {
+        threshold: a.threshold.unwrap_or_else(|| best_threshold(image)),
+        smoothing: a.smoothing.unwrap_or(base.smoothing),
+        speckle_px: a.ignore_spots_px.unwrap_or(base.speckle_px),
+    };
+    let path = trace(image, &options).map_err(text)?;
+    let layer = a.layer.unwrap_or(LayerId::DEFAULT);
+    let mut traced = NewShape::path(layer, path);
+    traced.transform = shape.transform;
+    execute(w, Command::traced(a.id, traced, a.delete_image))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddBox {
+    width_mm: f64,
+    depth_mm: f64,
+    height_mm: f64,
+    thickness_mm: f64,
+    finger_mm: Option<f64>,
+    #[serde(default)]
+    tightness_mm: f64,
+    #[serde(default)]
+    inside: bool,
+    lid: Option<bool>,
+    layer: Option<LayerId>,
+}
+
+fn add_box(a: &AddBox, w: &mut Workspace) -> Answer {
+    let options = BoxOptions {
+        width_mm: a.width_mm,
+        depth_mm: a.depth_mm,
+        height_mm: a.height_mm,
+        thickness_mm: a.thickness_mm,
+        finger_mm: a.finger_mm.unwrap_or(BoxOptions::default().finger_mm),
+        tightness_mm: a.tightness_mm,
+        inside: a.inside,
+        lid: a.lid.unwrap_or(true),
+    };
+    let panels = panels(&options).map_err(text)?;
+    let layer = a.layer.unwrap_or(LayerId::DEFAULT);
+    let name = |side| format!("{side:?}");
+    execute(w, lay_out(&panels, &w.project.bed, layer, name))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Nest {
+    #[serde(default)]
+    ids: Vec<ShapeId>,
+    spacing_mm: Option<f64>,
+    margin_mm: Option<f64>,
+    rotate: Option<bool>,
+}
+
+fn nest_shapes(a: &Nest, w: &mut Workspace) -> Answer {
+    let base = NestOptions::default();
+    let options = NestOptions {
+        spacing_mm: a.spacing_mm.unwrap_or(base.spacing_mm),
+        margin_mm: a.margin_mm.unwrap_or(base.margin_mm),
+        rotate: a.rotate.unwrap_or(base.rotate),
+    };
+    let nesting = nest(&w.project, &a.ids, &options).map_err(text)?;
+    w.execute(nesting.command).map_err(text)?;
+    Ok(json!({"parts": nesting.parts, "outside_the_bed": nesting.outside}))
 }
 
 fn update_layer(args: Value, w: &mut Workspace) -> Answer {
