@@ -9,7 +9,10 @@ use cb_core::kurbo::Rect;
 use cb_core::{LayerId, Project, ShapeId, ShapeKind};
 use cb_mcp::{JobSettings, Workspace};
 use eframe::egui::{Color32, Context};
+use std::time::{Duration, Instant};
 
+/// Quiet time before a new computation, so that drawing stays smooth.
+const PAUSE: Duration = Duration::from_millis(500);
 /// Points of the small drawing. More would not be seen.
 const MAX_POINTS: usize = 30_000;
 
@@ -42,6 +45,10 @@ pub struct Summary {
 #[derive(Default)]
 pub struct Estimates {
     task: Background<(Key, Summary)>,
+    /// Last request seen, and when it changed.
+    wanted: Option<(Key, Instant)>,
+    /// The last result is for an older drawing or older settings.
+    late: bool,
     last: Option<(Key, Summary)>,
 }
 
@@ -51,8 +58,8 @@ impl Estimates {
         self.last.as_ref().map(|(_, s)| s)
     }
 
-    pub fn is_busy(&self) -> bool {
-        self.task.is_busy()
+    pub fn is_late(&self) -> bool {
+        self.late
     }
 }
 
@@ -114,9 +121,21 @@ pub fn refresh(ctx: &Context, state: &mut State, w: &Workspace) {
         .last
         .as_ref()
         .is_some_and(|(k, _)| *k == key);
+    state.estimates.late = !known;
     // A value being dragged changes at every frame: wait for its end.
-    if known || state.estimates.is_busy() || ctx.input(|i| i.pointer.any_down()) {
+    if known || state.estimates.task.is_busy() || ctx.input(|i| i.pointer.any_down()) {
         return;
+    }
+    let fresh = state.estimates.last.is_none();
+    let wanted = &mut state.estimates.wanted;
+    if wanted.as_ref().is_none_or(|(k, _)| *k != key) {
+        *wanted = Some((key.clone(), Instant::now()));
+    }
+    let left = wanted
+        .as_ref()
+        .map_or(PAUSE, |(_, since)| PAUSE.saturating_sub(since.elapsed()));
+    if !left.is_zero() && !fresh {
+        return ctx.request_repaint_after(left);
     }
     let (project, options) = (w.project.clone(), w.job_options(only));
     state

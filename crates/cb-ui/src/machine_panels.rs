@@ -203,8 +203,8 @@ pub fn materials(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         note(
             ui,
             lang.t(
-                "Choisissez votre modèle dans la page Machine pour voir ses réglages.",
-                "Choose your model in the Machine page to see its settings.",
+                "Choisissez votre machine dans l'onglet Laser pour voir ses réglages.",
+                "Choose your machine in the Laser tab to see its settings.",
             ),
         );
     }

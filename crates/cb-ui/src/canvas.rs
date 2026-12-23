@@ -3,7 +3,6 @@
 use crate::actions::{Action, Dialog, Tool};
 use crate::nodes::{self, Node};
 use crate::state::State;
-use crate::steps::Step;
 use crate::theme;
 use crate::view::{View, nice_step};
 use cb_cam::StartMode;
@@ -89,11 +88,8 @@ pub fn show(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     painter.rect_filled(area, 0.0, theme::OFF_BED);
     draw_bed(&painter, state, w);
     draw_shapes(ui, &painter, state, w);
-    if state.step == Step::Draw {
-        draw_selection(&painter, state, w);
-    } else {
-        draw_job_box(&painter, state, w);
-    }
+    draw_job_box(&painter, state, w);
+    draw_selection(&painter, state, w);
     draw_tool(&painter, state, w);
     draw_head(&painter, state, w);
     draw_rulers(ui.painter(), full, state);
@@ -225,9 +221,7 @@ fn interact(ui: &Ui, state: &mut State, w: &mut Workspace, response: &Response) 
     let pointer = response.interact_pointer_pos().or(response.hover_pos());
     let space = ui.input(|i| i.key_down(Key::Space)) && !ui.ctx().egui_wants_keyboard_input();
     let pan = response.dragged_by(PointerButton::Middle)
-        || (response.dragged_by(PointerButton::Primary)
-            && (space || state.step == Step::Run)
-            && !state.canvas.is_dragging())
+        || (response.dragged_by(PointerButton::Primary) && space && !state.canvas.is_dragging())
         || state.canvas.drag == Drag::Pan;
     if pan {
         state.view.pan(response.drag_delta());
@@ -237,15 +231,6 @@ fn interact(ui: &Ui, state: &mut State, w: &mut Workspace, response: &Response) 
             Drag::None
         };
         ui.set_cursor_icon(CursorIcon::Grabbing);
-        return;
-    }
-    if state.step == Step::Run {
-        // Here the bed only shows the job and leads the head.
-        if state.tool == Tool::MoveLaser
-            && let Some(pointer) = pointer
-        {
-            laser_tool(ui, state, w, response, pointer);
-        }
         return;
     }
     keyboard(ui, state, w);
@@ -909,7 +894,7 @@ pub fn move_head_to(state: &mut State, w: &mut Workspace, target: Point) {
 }
 
 fn context_menu(state: &mut State, w: &Workspace, response: &Response) {
-    if state.tool != Tool::Select || state.step != Step::Draw {
+    if state.tool != Tool::Select {
         return;
     }
     response.context_menu(|ui| {
@@ -1328,14 +1313,12 @@ fn draw_tool(painter: &Painter, state: &State, w: &Workspace) {
     }
 }
 
-/// Where the job will be burnt: around the drawing, or around the head.
+/// Where the job will be burnt when it starts from the head, which can be far
+/// from the drawing.
 pub fn job_box(state: &State, w: &Workspace) -> Option<BedRect> {
     let area = state.estimates.summary()?.job.as_ref().ok()?.area;
     let options = w.job_options(None);
-    if options.start != StartMode::CurrentPosition {
-        return Some(area);
-    }
-    if options.rotary.is_some() {
+    if options.start != StartMode::CurrentPosition || options.rotary.is_some() {
         return None;
     }
     let [x, y] = w.controller.position()?;
@@ -1377,10 +1360,8 @@ fn draw_head(painter: &Painter, state: &State, w: &Workspace) {
     ] {
         painter.line_segment([p + d * 3.0, p + d * 11.0], stroke);
     }
-    if state.step == Step::Run {
-        let name = state.t("Tête", "Head");
-        bubble(painter, p + vec2(16.0, -16.0), name);
-    }
+    let name = state.t("Tête", "Head");
+    bubble(painter, p + vec2(16.0, -16.0), name);
 }
 
 fn draw_rulers(painter: &Painter, full: Rect, state: &State) {

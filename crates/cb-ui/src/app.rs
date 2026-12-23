@@ -6,9 +6,8 @@ use crate::jobs::Purpose;
 use crate::panels::{Panel, Viewer, default_layout};
 use crate::settings::{AppSettings, Folder};
 use crate::state::{AfterSave, State, Tone};
-use crate::steps::{self, Step};
 use crate::update::{Event, Stage};
-use crate::{bars, canvas, dialogs, making, preview, run_page, theme, tune, unfinished};
+use crate::{bars, canvas, dialogs, estimate, making, preview, theme, unfinished};
 use cb_controller::{Catalog, ControllerState};
 use cb_core::{Command, Project, ShapeKind, VariableData};
 use cb_io::{ImportKind, import_file};
@@ -327,9 +326,6 @@ impl App {
     }
 
     fn act(&mut self, ctx: &egui::Context, action: Action) {
-        if !action.works_everywhere() || matches!(action, Action::New | Action::Import) {
-            self.state.go(Step::Draw);
-        }
         match action {
             Action::New => self.guarded(AfterSave::New),
             Action::Open => self.guarded(AfterSave::Open(None)),
@@ -387,7 +383,7 @@ impl App {
         self.shared.lock().controller.update();
         self.state.dialogs.close_with_escape(ctx);
         if self.state.dialogs.capturing.is_none() {
-            let drawing = self.state.step == Step::Draw;
+            let drawing = !self.state.dialogs.is_open(Dialog::Tune);
             for action in actions::pressed(ctx, &self.state.settings.shortcuts) {
                 // Keys must not change a drawing that is out of sight.
                 if drawing || action.works_everywhere() {
@@ -540,24 +536,17 @@ impl App {
         let state = &mut self.state;
         state.clean_selection(w);
         state.scene.update(&w.project);
+        estimate::refresh(&ctx, state, w);
         let bar = Frame::new()
             .fill(theme::PANEL)
             .inner_margin(Margin::symmetric(8, 4));
-        Side::top("steps")
-            .frame(Frame::NONE)
-            .exact_size(steps::BAR_HEIGHT)
-            .show(ui, |ui| steps::bar(ui, state, w));
         Side::top("menu")
             .frame(bar)
-            .show(ui, |ui| bars::menu(ui, state));
+            .show(ui, |ui| bars::menu(ui, state, w));
         Side::bottom("status")
             .frame(bar)
             .show(ui, |ui| bars::status(ui, state, w));
-        match state.step {
-            Step::Draw => drawing(ui, state, w, &mut self.dock),
-            Step::Tune => tune::show(ui, state, w),
-            Step::Run => run_page::show(ui, state, w),
-        }
+        drawing(ui, state, w, &mut self.dock);
         if let Some(layer) = state.copy_layer.take()
             && state.run(w, Command::UpdateLayer { layer }).is_some()
         {
@@ -570,7 +559,7 @@ impl App {
     }
 }
 
-/// First step: the bed, its tools and the layers.
+/// The bed, its tools, and the tabs at the right.
 fn drawing(ui: &mut egui::Ui, state: &mut State, w: &mut Workspace, dock: &mut DockState<Panel>) {
     let bar = Frame::new()
         .fill(theme::PANEL)
@@ -597,17 +586,16 @@ fn drawing(ui: &mut egui::Ui, state: &mut State, w: &mut Workspace, dock: &mut D
     if std::mem::take(&mut state.reset_panels) {
         *dock = default_layout();
     }
+    if let Some(place) = state.show_panel.take().and_then(|p| dock.find_tab(&p)) {
+        // Refused only for a tab that is not there any more.
+        let _ = dock.set_active_tab(place);
+    }
     Side::right("panels")
         .resizable(true)
         .default_size(355.0)
         .size_range(330.0..=620.0)
         .frame(Frame::new().fill(theme::PANEL))
         .show(ui, |ui| {
-            Side::bottom("next-step")
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(Frame::new().inner_margin(Margin::same(8)))
-                .show(ui, |ui| steps::next(ui, state, Step::Tune));
             let style = theme::dock_style(ui.style());
             DockArea::new(dock)
                 .style(style)

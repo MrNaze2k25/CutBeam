@@ -9,7 +9,6 @@ use cb_ui::actions::{Action, Dialog, Tool};
 use cb_ui::dialogs::SettingsTab;
 use cb_ui::i18n::Lang;
 use cb_ui::settings::AppSettings;
-use cb_ui::steps::Step;
 use cb_ui::tune::{Level, Page};
 use cb_ui::update::{Release, Stage, Version};
 use cb_ui::{App, Folder};
@@ -181,9 +180,8 @@ impl Desk {
         self.steps(3);
     }
 
-    /// Goes to the last step and connects the simulated machine.
+    /// Connects the simulated machine.
     fn connect(&mut self) {
-        self.ask(Action::Go(Step::Run));
         self.harness.get_by_label("Simuler").click();
         self.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
     }
@@ -287,7 +285,7 @@ fn every_screen_draws() {
             desk.harness.key_press(Key::Escape);
             desk.steps(2);
         }
-        desk.ask(Action::Go(Step::Tune));
+        desk.ask(Action::Show(Dialog::Tune));
         desk.wait(|app| app.state.estimates.summary().is_some());
         for page in Page::ALL {
             desk.harness.state_mut().state.tune.page = page;
@@ -302,9 +300,8 @@ fn every_screen_draws() {
             desk.steps(3);
             desk.shot(&format!("{name}-tune-all-{layer}"));
         }
-        desk.ask(Action::Go(Step::Run));
-        desk.shot(&format!("{name}-run"));
-        desk.ask(Action::Go(Step::Draw));
+        desk.harness.key_press(Key::Escape);
+        desk.steps(2);
         desk.ask(Action::Tool(Tool::Text));
         desk.shot(&format!("{name}-text"));
         desk.ask(Action::Show(Dialog::Preview));
@@ -326,6 +323,10 @@ fn panels_open_from_their_tabs() {
     for (tab, inside) in [
         ("Texte variable", "Pièce suivante"),
         ("Pages", "Ajouter une page"),
+        ("Tête", "Aller au dessin"),
+        ("Préréglages", "Appliquer au calque"),
+        ("Console", "Envoyer"),
+        ("Laser", "Cadrer"),
     ] {
         desk.harness.get_all_by_label(tab).next().unwrap().click();
         desk.steps(3);
@@ -675,10 +676,12 @@ fn the_rotary_blocks_what_would_spin_forever() {
     let mut desk = Desk::standard("rotary");
     desk.sample();
     desk.ask(Action::Show(Dialog::Rotary));
-    assert_eq!(desk.harness.state().state.step, Step::Tune);
+    assert!(desk.harness.state().state.dialogs.is_open(Dialog::Tune));
     desk.toggle("Rotatif branché à la place de Y");
     desk.steps(2);
     desk.shot("rotary");
+    desk.harness.key_press(Key::Escape);
+    desk.steps(2);
     desk.connect();
     let home = desk.harness.get_by_label("Origine");
     assert!(home.accesskit_node().is_disabled());
@@ -786,7 +789,7 @@ fn a_finished_job_leaves_nothing_behind() {
 fn every_setting_reaches_the_project() {
     let mut desk = Desk::standard("tune");
     desk.sample();
-    desk.ask(Action::Go(Step::Tune));
+    desk.ask(Action::Show(Dialog::Tune));
     desk.harness.state_mut().state.tune.level = Level::All;
     desk.steps(3);
     desk.toggle("Pointillés");
@@ -827,21 +830,15 @@ fn keys_do_not_touch_a_hidden_drawing() {
     let mut desk = Desk::standard("hidden");
     desk.sample();
     desk.ask(Action::SelectAll);
-    desk.ask(Action::Go(Step::Run));
+    desk.ask(Action::Show(Dialog::Tune));
     desk.harness.key_press(Key::Delete);
     desk.steps(3);
-    let a = desk.at(70.0, 65.0);
-    let b = desk.at(120.0, 90.0);
-    desk.drag(a, b);
     assert_eq!(desk.shapes(), 5);
-    assert_eq!(desk.harness.state().state.step, Step::Run);
-    let w = desk.harness.state().shared.clone();
-    assert!(!w.lock().registry.can_redo());
-    // The step keys work everywhere.
-    desk.harness
-        .key_press_modifiers(Modifiers::COMMAND, Key::Num1);
+    desk.harness.key_press(Key::Escape);
     desk.steps(3);
-    assert_eq!(desk.harness.state().state.step, Step::Draw);
+    desk.harness.key_press(Key::Delete);
+    desk.steps(3);
+    assert_eq!(desk.shapes(), 0);
 }
 
 #[test]
@@ -849,6 +846,7 @@ fn the_head_goes_where_the_arrows_and_the_mouse_say() {
     let mut desk = Desk::standard("head");
     desk.sample();
     desk.connect();
+    desk.ask(Action::Tool(Tool::MoveLaser));
     desk.harness.get_by_label("X+").click();
     let near = |app: &App, x: f64, y: f64| {
         let w = app.shared.lock();
@@ -859,16 +857,12 @@ fn the_head_goes_where_the_arrows_and_the_mouse_say() {
             .is_some_and(|p| (p[0] - x).abs() < 0.6 && (p[1] - y).abs() < 0.6)
     };
     desk.wait(|app| near(app, 10.0, 0.0));
-    desk.harness
-        .get_by_label("Cliquer sur le plateau pour y aller")
-        .click();
-    desk.steps(3);
     let p = desk.at(40.0, 30.0);
     desk.click(p);
     desk.wait(|app| near(app, 40.0, 30.0));
     desk.harness.get_by_label("Depuis la tête").click();
     desk.steps(3);
-    desk.wait(|app| !app.state.estimates.is_busy());
+    desk.wait(|app| app.state.estimates.summary().is_some());
     // Centered on the head, near a corner, the drawing goes out of the bed.
     let warned = |desk: &Desk| {
         let label = "le travail sortira du plateau";
@@ -886,7 +880,7 @@ fn the_head_goes_where_the_arrows_and_the_mouse_say() {
 fn settings_are_explained() {
     let mut desk = Desk::standard("explained");
     desk.sample();
-    desk.ask(Action::Go(Step::Tune));
+    desk.ask(Action::Show(Dialog::Tune));
     desk.harness.state_mut().state.tune.level = Level::All;
     for (layer, page, names) in [
         (

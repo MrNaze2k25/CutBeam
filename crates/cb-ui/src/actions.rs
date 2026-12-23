@@ -2,7 +2,6 @@
 
 use crate::i18n::Lang;
 use crate::icons::Icon;
-use crate::steps::Step;
 use cb_core::{AlignMode, Axis, BooleanOp, StackOrder};
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers};
 use std::collections::BTreeMap;
@@ -34,6 +33,8 @@ pub enum Dialog {
     Trace,
     BoxMaker,
     Nest,
+    /// Every setting of the job.
+    Tune,
     Rotary,
     Resume,
     TextEditor,
@@ -82,8 +83,6 @@ pub enum Action {
     ResetPanels,
     Fullscreen,
     Language(Lang),
-    /// Show another step of the job.
-    Go(Step),
     /// Look for a new version, or install the one that was found.
     Update,
 }
@@ -115,10 +114,8 @@ const fn info(
 
 impl Action {
     /// Actions that can have a shortcut, in the order of the settings page.
-    pub const ALL: [Action; 72] = [
-        Self::Go(Step::Draw),
-        Self::Go(Step::Tune),
-        Self::Go(Step::Run),
+    pub const ALL: [Action; 70] = [
+        Self::Show(Dialog::Tune),
         Self::New,
         Self::Open,
         Self::Save,
@@ -509,6 +506,13 @@ impl Action {
                     Some(I::Nest),
                     "",
                 ),
+                Dialog::Tune => info(
+                    "tune",
+                    "Réglages du travail…",
+                    "Job settings…",
+                    Some(I::Settings),
+                    "Ctrl+J",
+                ),
                 Dialog::Rotary => info("rotary", "Mode rotatif…", "Rotary mode…", None, ""),
                 Dialog::Resume => {
                     info("resume", "Reprendre un travail…", "Resume a job…", None, "")
@@ -552,21 +556,6 @@ impl Action {
                 "",
             ),
             Self::Fullscreen => info("fullscreen", "Plein écran", "Full screen", None, "F11"),
-            Self::Go(Step::Draw) => info(
-                "step_draw",
-                "1. Dessiner",
-                "1. Draw",
-                Some(I::Pencil),
-                "Ctrl+1",
-            ),
-            Self::Go(Step::Tune) => info(
-                "step_tune",
-                "2. Régler",
-                "2. Set up",
-                Some(I::Settings),
-                "Ctrl+2",
-            ),
-            Self::Go(Step::Run) => info("step_run", "3. Lancer", "3. Run", Some(I::Play), "Ctrl+3"),
             Self::Update => info(
                 "update",
                 "Rechercher une mise à jour",
@@ -579,7 +568,7 @@ impl Action {
         }
     }
 
-    /// False for what only makes sense in front of the drawing.
+    /// False for what would change a drawing hidden by a large window.
     pub fn works_everywhere(self) -> bool {
         matches!(
             self,
@@ -602,10 +591,9 @@ impl Action {
                 | Self::Fullscreen
                 | Self::Language(_)
                 | Self::Update
-                | Self::Go(_)
-                | Self::Tool(Tool::MoveLaser)
                 | Self::Show(
                     Dialog::Settings
+                        | Dialog::Tune
                         | Dialog::Preview
                         | Dialog::MachineAssistant
                         | Dialog::MaterialTest

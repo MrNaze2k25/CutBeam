@@ -5,23 +5,34 @@ use crate::actions::{Action, Dialog};
 use crate::i18n::{dither_name, mode_name};
 use crate::icons::{Icon, IconButton};
 use crate::state::State;
-use crate::steps::Step;
 use crate::widgets::{self, Number, call_it, combo, form, length, number, row, whole};
+use crate::{laser_panels, machine_panels, tune};
 use cb_core::units::mm_per_min_to_mm_per_sec;
 use cb_core::{Command, CutLayer, CutMode, DitherMode, ImageData, LayerId, ShapeId, ShapeKind};
 use cb_mcp::Workspace;
 use eframe::egui::{self, TextEdit, Ui, vec2};
-use egui_dock::{DockState, TabViewer};
+use egui_dock::{DockState, NodeIndex, TabViewer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Panel {
     Layers,
     Variables,
     Pages,
+    Laser,
+    Head,
+    Presets,
+    Console,
 }
 
+/// The drawing above, the machine below.
 pub fn default_layout() -> DockState<Panel> {
-    DockState::new(vec![Panel::Layers, Panel::Variables, Panel::Pages])
+    let mut dock = DockState::new(vec![Panel::Layers, Panel::Variables, Panel::Pages]);
+    dock.main_surface_mut().split_below(
+        NodeIndex::root(),
+        0.44,
+        vec![Panel::Laser, Panel::Head, Panel::Presets, Panel::Console],
+    );
+    dock
 }
 
 pub struct Viewer<'a> {
@@ -41,6 +52,10 @@ impl TabViewer for Viewer<'_> {
             Panel::Layers => ("Calques", "Layers"),
             Panel::Variables => ("Texte variable", "Variable text"),
             Panel::Pages => ("Pages", "Pages"),
+            Panel::Laser => ("Laser", "Laser"),
+            Panel::Head => ("Tête", "Head"),
+            Panel::Presets => ("Préréglages", "Presets"),
+            Panel::Console => ("Console", "Console"),
         };
         self.state.lang().t(fr, en).into()
     }
@@ -51,6 +66,10 @@ impl TabViewer for Viewer<'_> {
             Panel::Layers => layers(ui, state, w),
             Panel::Variables => variables(ui, state, w),
             Panel::Pages => pages(ui, state, w),
+            Panel::Laser => laser_panels::job(ui, state, w),
+            Panel::Head => laser_panels::head(ui, state, w),
+            Panel::Presets => tune::presets_page(ui, state, w),
+            Panel::Console => machine_panels::console(ui, state, w),
         }
     }
 
@@ -58,8 +77,9 @@ impl TabViewer for Viewer<'_> {
         false
     }
 
-    fn scroll_bars(&self, _tab: &Panel) -> [bool; 2] {
-        [false, true]
+    fn scroll_bars(&self, tab: &Panel) -> [bool; 2] {
+        // The console scrolls by itself, to stay on the last line.
+        [false, *tab != Panel::Console]
     }
 }
 
@@ -238,9 +258,7 @@ fn layer_editor(ui: &mut Ui, state: &mut State, w: &mut Workspace, mut layer: Cu
             });
         }
         let name = lang.t("Assistance d'air", "Air assist");
-        row(ui, name, |ui| {
-            crate::tune::switch(ui, &mut layer.air_assist, name)
-        });
+        row(ui, name, |ui| tune::switch(ui, &mut layer.air_assist, name));
     });
     if !layer.is_guide_layer() {
         let name = lang.t(
@@ -249,8 +267,8 @@ fn layer_editor(ui: &mut Ui, state: &mut State, w: &mut Workspace, mut layer: Cu
         );
         let size = vec2(ui.available_width(), 28.0);
         if widgets::large(ui, true, size, egui::Button::new(name)).clicked() {
-            state.tune.page = crate::tune::Page::Layer;
-            state.ask(Action::Go(Step::Tune));
+            state.tune.page = tune::Page::Layer;
+            state.ask(Action::Show(Dialog::Tune));
         }
     }
     if layer != before {

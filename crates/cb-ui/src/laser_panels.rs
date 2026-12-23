@@ -1,5 +1,4 @@
-//! The step where the machine works: moving the head at the left, the job at
-//! the right, and the bed in between.
+//! Panels that lead the machine: the job, and the head.
 
 use crate::actions::{Action, Dialog, Tool};
 use crate::bars::{anchor_picker, compute, state_color};
@@ -7,72 +6,19 @@ use crate::i18n::{Lang, state_name};
 use crate::icons::{Icon, paint};
 use crate::jobs::Purpose;
 use crate::machine_panels::{
-    choose_profile, connect, console, frame, port_combo, profile_picker, report, simulate,
+    choose_profile, connect, frame, port_combo, profile_picker, report, simulate,
 };
+use crate::panels::Panel;
 use crate::state::{State, Tone};
 use crate::theme;
 use crate::tune::{self, point_name};
 use crate::widgets::{self, Number, length, number};
-use crate::{canvas, estimate, unfinished};
+use crate::{canvas, unfinished};
 use cb_cam::StartMode;
 use cb_controller::ControllerState;
 use cb_core::kurbo::Point;
 use cb_mcp::Workspace;
-use eframe::egui::{
-    self, Align2, Color32, FontId, Frame, Margin, Rect, RichText, ScrollArea, Sense, Stroke, Ui,
-    vec2,
-};
-
-pub fn show(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
-    estimate::refresh(&ui.ctx().clone(), state, w);
-    let side = Frame::new()
-        .fill(theme::PANEL)
-        .inner_margin(Margin::symmetric(12, 10));
-    let width = if ui.available_width() < 1150.0 {
-        306.0
-    } else {
-        322.0
-    };
-    egui::Panel::left("run-head")
-        .resizable(false)
-        .exact_size(width)
-        .frame(side)
-        .show(ui, |ui| {
-            ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| head(ui, state, w));
-        });
-    egui::Panel::right("run-job")
-        .resizable(false)
-        .exact_size(width)
-        .frame(side)
-        .show(ui, |ui| {
-            // The console takes what is left, when there is enough.
-            let room = ui.available_height() - 560.0;
-            if room > 90.0 {
-                egui::Panel::bottom("run-console")
-                    .resizable(false)
-                    .exact_size(room.min(300.0))
-                    .frame(Frame::NONE)
-                    .show(ui, |ui| console(ui, state, w));
-            }
-            ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    job(ui, state, w);
-                    if room <= 90.0 {
-                        ui.separator();
-                        ui.allocate_ui(vec2(ui.available_width(), 170.0), |ui| {
-                            ui.set_max_height(170.0);
-                            console(ui, state, w);
-                        });
-                    }
-                });
-        });
-    egui::CentralPanel::default()
-        .frame(Frame::new().fill(theme::BACKGROUND))
-        .show(ui, |ui| canvas::show(ui, state, w));
-}
+use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 fn title(ui: &mut Ui, icon: Icon, text: &str) {
     ui.horizontal(|ui| {
@@ -97,60 +43,45 @@ fn colored(ui: &mut Ui, text: &str, size: egui::Vec2, fill: Color32, enabled: bo
     widgets::large(ui, enabled, size, button).clicked()
 }
 
-fn head(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
+pub fn head(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     let lang = state.lang();
-    let unit = state.unit();
-    title(
-        ui,
-        Icon::MoveLaser,
-        lang.t("Position de la tête", "Head position"),
-    );
     let options = w.job_options(None);
     let position = w
         .controller
         .position()
         .map(|[x, y]| options.to_bed(Point::new(x, y)));
-    let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-    ui.horizontal(|ui| {
-        for (axis, value) in [("X", position.map(|p| p.x)), ("Y", position.map(|p| p.y))] {
-            let (rect, _) = ui.allocate_exact_size(vec2(half, 34.0), Sense::hover());
-            let painter = ui.painter();
-            painter.rect_filled(rect, 3.0, theme::FIELD);
-            let font = FontId::proportional(17.0);
-            painter.text(
-                rect.left_center() + vec2(9.0, 0.0),
-                Align2::LEFT_CENTER,
-                axis,
-                font.clone(),
-                theme::MUTED,
-            );
-            let shown = value.map_or_else(
-                || "–".to_owned(),
-                |v| format!("{:.*}", unit.decimals(), unit.show(v)),
-            );
-            painter.text(
-                rect.right_center() - vec2(9.0, 0.0),
-                Align2::RIGHT_CENTER,
-                shown,
-                font,
-                theme::TEXT,
-            );
-        }
-    });
     let ready = matches!(
         w.controller.state(),
         ControllerState::Idle | ControllerState::Jogging
     );
     if !ready && !w.controller.state().is_busy() {
         let text = lang.t(
-            "Connectez la machine, à droite, pour bouger la tête.",
-            "Connect the machine, at the right, to move the head.",
+            "Connectez la machine dans l'onglet Laser pour bouger la tête.",
+            "Connect the machine in the Laser tab to move the head.",
         );
         ui.add(egui::Label::new(RichText::new(text).color(theme::AMBER)).wrap());
     }
-    ui.add_space(4.0);
     let rotary = w.settings.rotary.enabled;
-    let go = pad(ui, lang, ready, !rotary);
+    let mut go = None;
+    ui.horizontal_top(|ui| {
+        go = pad(ui, lang, ready, !rotary);
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            place(ui, state, position);
+            distance(ui, state);
+            ui.horizontal(|ui| {
+                let name = lang.t("Vitesse", "Speed");
+                ui.label(name);
+                let look = Number {
+                    range: 1.0..=w.settings.max_speed_mm_min,
+                    speed: 20.0,
+                    decimals: 0,
+                    suffix: " mm/min",
+                };
+                number(ui, &mut state.settings.jog_speed_mm_min, look, name);
+            });
+        });
+    });
     let (sx, sy) = options.axis_signs();
     let step = state.settings.jog_step_mm;
     let speed = state
@@ -166,53 +97,69 @@ fn head(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         None => Ok(()),
     };
     report(state, result);
-    distance(ui, state);
-    ui.horizontal(|ui| {
-        let name = lang.t("Vitesse", "Speed");
-        ui.label(name);
-        let look = Number {
-            range: 1.0..=w.settings.max_speed_mm_min,
-            speed: 20.0,
-            decimals: 0,
-            suffix: " mm/min",
-        };
-        number(ui, &mut state.settings.jog_speed_mm_min, look, name);
-    });
-    let full = ui.available_width();
-    let picking = state.tool == Tool::MoveLaser;
-    let name = lang.t(
-        "Cliquer sur le plateau pour y aller",
-        "Click the bed to go there",
-    );
-    let button = egui::Button::new(name).selected(picking);
-    let can = ready && !rotary;
-    if widgets::large(ui, can, vec2(full, 30.0), button).clicked() {
-        state.choose_tool(if picking {
-            Tool::Select
-        } else {
-            Tool::MoveLaser
-        });
-    }
+    let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
     let target = state
         .selection_bounds(w)
         .or_else(|| w.project.bounds(&[]))
-        .map(|b| {
-            let anchor = cb_cam::Anchor {
-                x: w.settings.anchor.x,
-                y: w.settings.anchor.y,
-            };
-            anchor.point(b)
-        });
-    let name = lang.t("Aller au dessin", "Go to the drawing");
-    let can = ready && !rotary && target.is_some();
-    if wide(ui, name, 30.0, full, can)
-        && let Some(target) = target
-    {
-        canvas::move_head_to(state, w, target);
-    }
+        .map(|b| w.settings.anchor.point(b));
+    ui.horizontal(|ui| {
+        let picking = state.tool == Tool::MoveLaser;
+        let name = lang.t("Cliquer sur le plateau", "Click on the bed");
+        let hint = lang.t(
+            "La tête va où vous cliquez, laser éteint",
+            "The head goes where you click, laser off",
+        );
+        let button = egui::Button::new(name).selected(picking);
+        let shown = widgets::large(ui, ready && !rotary, vec2(half, 28.0), button);
+        if shown.on_hover_text(hint).clicked() {
+            state.choose_tool(if picking {
+                Tool::Select
+            } else {
+                Tool::MoveLaser
+            });
+        }
+        let name = lang.t("Aller au dessin", "Go to the drawing");
+        let can = ready && !rotary && target.is_some();
+        if wide(ui, name, 28.0, half, can)
+            && let Some(target) = target
+        {
+            canvas::move_head_to(state, w, target);
+        }
+    });
     aim(ui, state, w, half);
     ui.separator();
     start(ui, state, w, half);
+}
+
+/// Place of the head, in large figures.
+fn place(ui: &mut Ui, state: &State, position: Option<Point>) {
+    let unit = state.unit();
+    let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+    ui.horizontal(|ui| {
+        for (axis, value) in [("X", position.map(|p| p.x)), ("Y", position.map(|p| p.y))] {
+            let (rect, _) = ui.allocate_exact_size(vec2(half, 28.0), Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(rect, 3.0, theme::FIELD);
+            painter.text(
+                rect.left_center() + vec2(6.0, 0.0),
+                Align2::LEFT_CENTER,
+                axis,
+                FontId::proportional(13.0),
+                theme::MUTED,
+            );
+            let shown = value.map_or_else(
+                || "–".to_owned(),
+                |v| format!("{:.*}", unit.decimals(), unit.show(v)),
+            );
+            painter.text(
+                rect.right_center() - vec2(6.0, 0.0),
+                Align2::RIGHT_CENTER,
+                shown,
+                FontId::proportional(15.0),
+                theme::TEXT,
+            );
+        }
+    });
 }
 
 fn aim(ui: &mut Ui, state: &mut State, w: &mut Workspace, half: f32) {
@@ -239,23 +186,27 @@ fn aim(ui: &mut Ui, state: &mut State, w: &mut Workspace, half: f32) {
 fn distance(ui: &mut Ui, state: &mut State) {
     let lang = state.lang();
     let unit = state.unit();
-    let name = lang.t("Distance à chaque clic", "Distance of each click");
+    let name = lang.t("Distance", "Distance");
+    let hint = lang.t("Longueur de chaque clic", "Length of each click");
     ui.horizontal(|ui| {
-        ui.label(name);
-        let step = &mut state.settings.jog_step_mm;
-        length(ui, unit, step, 0.01..=1000.0, name);
+        ui.label(name).on_hover_text(hint);
+        length(
+            ui,
+            unit,
+            &mut state.settings.jog_step_mm,
+            0.01..=1000.0,
+            name,
+        );
         ui.weak(unit.name());
     });
     ui.horizontal(|ui| {
-        let gap = ui.spacing().item_spacing.x;
-        let width = (ui.available_width() - 3.0 * gap) / 4.0;
+        ui.spacing_mut().item_spacing.x = 3.0;
+        let width = (ui.available_width() - 9.0) / 4.0;
         for preset in [0.1, 1.0, 10.0, 50.0] {
             let value = unit.read(preset);
             let active = (state.settings.jog_step_mm - value).abs() < 1e-9;
-            let button = egui::Button::new(preset.to_string())
-                .selected(active)
-                .min_size(vec2(width, 28.0));
-            if ui.add(button).clicked() {
+            let button = egui::Button::new(preset.to_string()).selected(active);
+            if widgets::large(ui, true, vec2(width, 24.0), button).clicked() {
                 state.settings.jog_step_mm = value;
             }
         }
@@ -317,7 +268,7 @@ fn start(ui: &mut Ui, state: &mut State, w: &mut Workspace, half: f32) {
                 "Point du dessin placé sous la tête",
                 "Point of the drawing placed under the head",
             );
-            anchor_picker(ui, &mut anchor, hint, 84.0);
+            anchor_picker(ui, &mut anchor, hint, 60.0);
             (w.settings.anchor.x, w.settings.anchor.y) = anchor;
             ui.strong(point_name(anchor, lang));
         });
@@ -351,12 +302,12 @@ fn pad(ui: &mut Ui, lang: Lang, ready: bool, can_home: bool) -> Option<(f64, f64
         ],
         [None, Some((Icon::Down, "Y-", (0.0, -1.0))), None],
     ];
-    const KEY: f32 = 60.0;
-    const GAP: f32 = 6.0;
+    const KEY: f32 = 46.0;
+    const GAP: f32 = 4.0;
     let mut go = None;
     let size = 3.0 * KEY + 2.0 * GAP;
-    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::hover());
-    let corner = area.center_top() - vec2(size / 2.0, 0.0);
+    let (area, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let corner = area.min;
     for (y, line) in keys.into_iter().enumerate() {
         for (x, key) in line.into_iter().enumerate() {
             let Some((icon, name, direction)) = key else {
@@ -397,14 +348,14 @@ fn pad(ui: &mut Ui, lang: Lang, ready: bool, can_home: bool) -> Option<(f64, f64
                 Stroke::new(1.0, edge),
                 egui::StrokeKind::Inside,
             );
-            let place = Rect::from_center_size(rect.center() - vec2(0.0, 8.0), vec2(24.0, 24.0));
+            let place = Rect::from_center_size(rect.center() - vec2(0.0, 7.0), vec2(20.0, 20.0));
             let accent = if enabled { theme::CYAN_BRIGHT } else { ink };
             paint(painter, place, icon, ink, accent);
             painter.text(
-                rect.center() + vec2(0.0, 18.0),
+                rect.center() + vec2(0.0, 14.0),
                 Align2::CENTER_CENTER,
                 name,
-                FontId::proportional(12.0),
+                FontId::proportional(11.0),
                 ink,
             );
             if response.clicked() {
@@ -415,85 +366,102 @@ fn pad(ui: &mut Ui, lang: Lang, ready: bool, can_home: bool) -> Option<(f64, f64
     go
 }
 
-fn job(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
+pub fn job(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     let lang = state.lang();
     let machine = w.controller.state().clone();
     ui.horizontal(|ui| {
         let color = state_color(&machine);
         widgets::dot(ui, color);
-        let text = RichText::new(state_name(&machine, lang)).color(color);
-        ui.label(text.size(15.0).strong());
+        ui.label(
+            RichText::new(state_name(&machine, lang))
+                .color(color)
+                .strong(),
+        );
         if let Some(info) = w.controller.firmware() {
             ui.weak(info.kind.label());
         }
     });
-    if let Some(id) = profile_picker(ui, w, "run", lang.t("Choisir…", "Choose…")) {
+    ui.horizontal_wrapped(|ui| link(ui, state, w));
+    if let Some(id) = profile_picker(ui, w, "laser", lang.t("Choisir…", "Choose…")) {
         choose_profile(state, w, &id);
     }
-    ui.horizontal_wrapped(|ui| link(ui, state, w));
+    if let ControllerState::Alarm(code) = &machine {
+        alarm(ui, state, w, code);
+    }
     ui.separator();
     unfinished::banner(ui, state);
-    title(ui, Icon::Eye, lang.t("Avant de lancer", "Before you start"));
+    buttons(ui, state, w, &machine);
+    if matches!(machine, ControllerState::Running | ControllerState::Paused) {
+        let part = w.controller.progress().fraction();
+        ui.add(egui::ProgressBar::new(part).show_percentage());
+    }
+    ui.separator();
     tune::numbers(ui, state);
     let label = lang.t("Seulement la sélection", "Selection only");
     ui.checkbox(&mut state.job.selection_only, label);
     let full = ui.available_width();
     let half = (full - ui.spacing().item_spacing.x) / 2.0;
-    let ready = machine == ControllerState::Idle && !state.job.is_busy();
+    ui.horizontal(|ui| {
+        let name = lang.t("Tous les réglages…", "All settings…");
+        if wide(ui, name, 28.0, half, true) {
+            state.ask(Action::Show(Dialog::Tune));
+        }
+        let name = lang.t("Enregistrer le G-code…", "Save the G-code…");
+        if wide(ui, name, 28.0, half, !state.job.is_busy()) {
+            state.ask(Action::ExportGcode);
+        }
+    });
+}
+
+/// Start, pause and stop, then what helps to place the job.
+fn buttons(ui: &mut Ui, state: &mut State, w: &mut Workspace, machine: &ControllerState) {
+    let lang = state.lang();
+    let gap = ui.spacing().item_spacing.x;
+    let third = (ui.available_width() - 2.0 * gap) / 3.0;
+    let ready = *machine == ControllerState::Idle && !state.job.is_busy();
+    ui.horizontal(|ui| {
+        let size = vec2(third, 38.0);
+        if *machine == ControllerState::Paused {
+            if colored(ui, lang.t("Reprendre", "Resume"), size, theme::GREEN, true) {
+                let result = w.controller.resume();
+                report(state, result);
+            }
+        } else if colored(ui, lang.t("Démarrer", "Start"), size, theme::GREEN, ready) {
+            compute(state, w, Purpose::Start);
+        }
+        let running = *machine == ControllerState::Running;
+        if wide(ui, "Pause", 38.0, third, running) {
+            let result = w.controller.pause();
+            report(state, result);
+        }
+        let on = machine.is_connected();
+        if colored(ui, lang.t("Arrêter", "Stop"), size, theme::RED, on) {
+            let result = w.controller.stop();
+            report(state, result);
+        }
+    });
     ui.horizontal(|ui| {
         let hint = lang.t(
             "Fait le tour du travail, laser éteint",
             "Goes around the job, laser off",
         );
-        let button = egui::Button::new(lang.t("Cadrer", "Frame")).min_size(vec2(half, 34.0));
-        if ui.add_enabled(ready, button).on_hover_text(hint).clicked() {
+        let button = egui::Button::new(lang.t("Cadrer", "Frame"));
+        let shown = widgets::large(ui, ready, vec2(third, 28.0), button);
+        if shown.on_hover_text(hint).clicked() {
             frame(state, w);
         }
-        let name = lang.t("Voir la simulation", "See the simulation");
-        if wide(ui, name, 34.0, half, true) {
-            state.ask(Action::Show(Dialog::Preview));
-        }
-    });
-    let name = lang.t("Enregistrer le G-code…", "Save the G-code…");
-    if wide(ui, name, 28.0, full, !state.job.is_busy()) {
-        state.ask(Action::ExportGcode);
-    }
-    ui.add_space(4.0);
-    match machine {
-        ControllerState::Paused => {
-            let name = lang.t("Reprendre", "Resume");
-            if colored(ui, name, vec2(full, 48.0), theme::GREEN, true) {
-                let result = w.controller.resume();
-                report(state, result);
-            }
-        }
-        _ => {
-            let name = lang.t("Démarrer", "Start");
-            if colored(ui, name, vec2(full, 48.0), theme::GREEN, ready) {
-                compute(state, w, Purpose::Start);
-            }
-        }
-    }
-    ui.horizontal(|ui| {
-        let running = machine == ControllerState::Running;
-        if wide(ui, "Pause", 36.0, half, running) {
-            let result = w.controller.pause();
+        let can_home = ready || matches!(machine, ControllerState::Alarm(_));
+        // The rotary would turn without ever finding a switch.
+        let can_home = can_home && !w.settings.rotary.enabled;
+        if wide(ui, lang.t("Origine", "Home"), 28.0, third, can_home) {
+            let result = w.controller.home();
             report(state, result);
         }
-        let name = lang.t("Arrêter", "Stop");
-        let on = machine.is_connected();
-        if colored(ui, name, vec2(half, 36.0), theme::RED, on) {
-            let result = w.controller.stop();
-            report(state, result);
+        let name = lang.t("Placer la tête", "Move the head");
+        if wide(ui, name, 28.0, third, true) {
+            state.show_panel = Some(Panel::Head);
         }
     });
-    if matches!(machine, ControllerState::Running | ControllerState::Paused) {
-        let part = w.controller.progress().fraction();
-        ui.add(egui::ProgressBar::new(part).show_percentage());
-    }
-    if let ControllerState::Alarm(code) = &machine {
-        alarm(ui, state, w, code);
-    }
 }
 
 fn alarm(ui: &mut Ui, state: &mut State, w: &mut Workspace, code: &str) {

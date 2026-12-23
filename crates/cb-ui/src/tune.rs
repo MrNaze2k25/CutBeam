@@ -4,13 +4,11 @@
 
 use crate::actions::{Action, Dialog};
 use crate::art::{self, Art};
-use crate::estimate;
 use crate::i18n::{Explain, Lang, mode_name, origin_name};
 use crate::jobs::duration_text;
 use crate::machine_panels::{choose_profile, confidence_note, materials, profile_picker};
 use crate::settings::Unit;
 use crate::state::{State, Tone};
-use crate::steps::{self, Step};
 use crate::theme;
 use crate::widgets::{Number, call_it, combo, form, length, number, row, whole};
 use cb_cam::{AirOutput, LayerOrder, PowerMode, RotaryKind, StartMode};
@@ -292,7 +290,6 @@ fn title(layer: &CutLayer, lang: Lang) -> String {
 }
 
 pub fn show(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
-    estimate::refresh(&ui.ctx().clone(), state, w);
     let side = Frame::new()
         .fill(theme::PANEL)
         .inner_margin(Margin::same(9));
@@ -311,11 +308,20 @@ pub fn show(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         .exact_size(if narrow { 250.0 } else { 320.0 })
         .frame(side)
         .show(ui, |ui| {
-            egui::Panel::bottom("tune-next")
+            egui::Panel::bottom("tune-done")
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(Frame::NONE)
-                .show(ui, |ui| steps::next(ui, state, Step::Run));
+                .show(ui, |ui| {
+                    let label = RichText::new(state.t("Terminé", "Done"))
+                        .strong()
+                        .color(Color32::WHITE);
+                    let button = egui::Button::new(label).fill(theme::CYAN);
+                    let size = vec2(ui.available_width(), 32.0);
+                    if crate::widgets::large(ui, true, size, button).clicked() {
+                        state.dialogs.close(Dialog::Tune);
+                    }
+                });
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| help(ui, state, w));
@@ -1152,8 +1158,8 @@ fn gcode_page(s: &mut Sheet<'_>, w: &mut Workspace) {
     }
     if s.query.is_empty() && s.level >= All {
         let text = lang.t(
-            "Le bouton Enregistrer le G-code, à l'étape Lancer, permet de relire le résultat.",
-            "The Save G-code button, in the Run step, lets you read the result.",
+            "Le bouton Enregistrer le G-code, dans l'onglet Laser, permet de relire le résultat.",
+            "The Save G-code button, in the Laser tab, lets you read the result.",
         );
         s.ui.add_space(8.0);
         note(s.ui, text);
@@ -1441,7 +1447,7 @@ fn machine_page(s: &mut Sheet<'_>, state: &mut State, w: &mut Workspace) {
     }
 }
 
-fn presets_page(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
+pub fn presets_page(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     let lang = state.lang();
     ui.add_space(8.0);
     ui.strong(lang.t("Mes préréglages complets", "My full presets"));
@@ -1544,8 +1550,10 @@ fn help(ui: &mut Ui, state: &mut State, w: &Workspace) {
 pub fn numbers(ui: &mut Ui, state: &State) {
     let lang = state.lang();
     let unit = state.unit();
-    let busy = state.estimates.is_busy();
-    let Some(summary) = state.estimates.summary() else {
+    let busy = state.estimates.is_late();
+    // An old problem may be solved already.
+    let known = state.estimates.summary();
+    let Some(summary) = known.filter(|s| !(busy && s.job.is_err())) else {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.weak(lang.t("Calcul du travail…", "Computing the job…"));

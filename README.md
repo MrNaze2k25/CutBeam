@@ -12,11 +12,14 @@ A laser can blind you and start a fire. Wear goggles made for the wavelength of 
 
 ## How it works
 
-The window has three steps, at the top:
+The window is the drawing. Tools are at the left, and small tabs at the right hold the rest:
 
-1. **Draw**: the drawing, its tools and its layers.
-2. **Set up**: every setting of the job, with a short explanation of each. Search for one by name, or choose how many you want to see: Simple, Advanced or All.
-3. **Run**: the arrows that move the head, the place where the job starts, and the Start, Pause and Stop buttons.
+- **Layers**: speed, power and mode of each colour.
+- **Laser**: connection, Start, Pause and Stop, time of the job.
+- **Head**: arrows to move the head, and the place where the job starts.
+- **Presets** and **Console**.
+
+**Job settings** opens every setting in one window, with a short explanation and a drawing for each. Search for one by name, or choose how many you want to see: Simple, Advanced or All.
 
 ## What it does
 

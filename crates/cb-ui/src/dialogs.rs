@@ -194,11 +194,12 @@ pub fn show(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
         let screen = ctx.content_rect();
         let size = match dialog {
             Dialog::Settings => vec2(740.0, 480.0),
+            Dialog::Tune => vec2(1200.0, 740.0),
             Dialog::Bug => feedback::WINDOW_SIZE,
             Dialog::MachineAssistant => vec2(520.0, 460.0),
             _ => vec2(360.0, 120.0),
         };
-        let fixed = matches!(dialog, Dialog::Settings);
+        let fixed = matches!(dialog, Dialog::Settings | Dialog::Tune);
         let mut window = egui::Window::new(title(dialog, state))
             .id(egui::Id::unique(("dialog", dialog)))
             .open(&mut open)
@@ -228,6 +229,7 @@ pub fn show(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
 fn content(ui: &mut Ui, dialog: Dialog, state: &mut State, w: &mut Workspace) {
     match dialog {
         Dialog::Settings => crate::settings_window::show(ui, state, w),
+        Dialog::Tune => crate::tune::show(ui, state, w),
         Dialog::MachineAssistant => assistant(ui, state, w),
         Dialog::MaterialTest => material_test(ui, state, w),
         Dialog::Offset => offset(ui, state, w),
@@ -723,8 +725,8 @@ pub fn web(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     });
     if !set {
         let text = lang.t(
-            "Indiquez d'abord l'adresse d'une liste dans Régler > Machine, niveau Tout.",
-            "First set the address of a list in Set up > Machine, level All.",
+            "Indiquez d'abord l'adresse d'une liste dans Réglages du travail > Machine, niveau Tout.",
+            "First set the address of a list in Job settings > Machine, level All.",
         );
         ui.weak(text);
     }

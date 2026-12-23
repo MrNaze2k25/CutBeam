@@ -6,7 +6,6 @@ use crate::i18n::{Lang, state_name};
 use crate::icons::{Icon, IconButton};
 use crate::jobs::Purpose;
 use crate::state::State;
-use crate::steps::Step;
 use crate::theme;
 use crate::update::Stage;
 use crate::widgets::{self, Number, combo, length, number, together};
@@ -39,7 +38,7 @@ fn items(ui: &mut Ui, state: &mut State, groups: &[&[Action]]) {
     }
 }
 
-pub fn menu(ui: &mut Ui, state: &mut State) {
+pub fn menu(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     egui::MenuBar::new().ui(ui, |ui| {
         use Action as A;
         let menus: [(&str, &str, &[&[Action]]); 8] = [
@@ -121,6 +120,7 @@ pub fn menu(ui: &mut Ui, state: &mut State) {
                 "Laser tools",
                 &[
                     &[
+                        A::Show(Dialog::Tune),
                         A::Show(Dialog::MachineAssistant),
                         A::Show(Dialog::MaterialTest),
                         A::Show(Dialog::Rotary),
@@ -135,7 +135,6 @@ pub fn menu(ui: &mut Ui, state: &mut State) {
                 &[
                     &[A::Show(Dialog::Preview)],
                     &[A::ZoomIn, A::ZoomOut, A::ZoomPage, A::ZoomSelection],
-                    &[A::Go(Step::Draw), A::Go(Step::Tune), A::Go(Step::Run)],
                     &[A::ResetPanels, A::Fullscreen],
                 ],
             ),
@@ -160,11 +159,54 @@ pub fn menu(ui: &mut Ui, state: &mut State) {
         for (fr, en, groups) in menus {
             ui.menu_button(state.lang().t(fr, en), |ui| items(ui, state, groups));
         }
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        ui.with_layout(right, |ui| corner(ui, state, w));
     });
 }
 
+/// Right end of the menu: windows, news, and the way to stop a running job
+/// whatever tab is in front.
+fn corner(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
+    let lang = state.lang();
+    let wide = ui.ctx().content_rect().width() > 1100.0;
+    for (icon, dialog, fr, en) in [
+        (Icon::Wrench, Dialog::Settings, "Paramètres", "Settings"),
+        (
+            Icon::Settings,
+            Dialog::Tune,
+            "Réglages du travail",
+            "Job settings",
+        ),
+        (Icon::Preview, Dialog::Preview, "Aperçu", "Preview"),
+    ] {
+        let name = lang.t(fr, en);
+        let clicked = if wide {
+            labelled(ui, icon, name, false).clicked()
+        } else {
+            IconButton::new(icon, name).size(24.0).show(ui).clicked()
+        };
+        if clicked {
+            state.ask(Action::Show(dialog));
+        }
+    }
+    update(ui, state);
+    let machine = w.controller.state();
+    if matches!(machine, ControllerState::Running | ControllerState::Paused) {
+        let label = RichText::new(lang.t("Arrêter", "Stop"))
+            .strong()
+            .color(egui::Color32::WHITE);
+        let part = w.controller.progress().fraction();
+        if ui.add(Button::new(label).fill(theme::RED)).clicked()
+            && let Err(e) = w.controller.stop()
+        {
+            state.problem(&e);
+        }
+        ui.label(format!("{:.0} %", part * 100.0));
+    }
+}
+
 /// Shown only when there is a new version.
-pub fn update(ui: &mut Ui, state: &mut State) {
+fn update(ui: &mut Ui, state: &mut State) {
     let lang = state.lang();
     let (text, hint) = match &state.updater.stage {
         Stage::Nothing | Stage::Checking => return,
@@ -595,7 +637,7 @@ const TOOL_ROW: f32 = 25.0;
 type NamedTool = (Action, &'static str, &'static str, usize);
 
 /// Tools by family, with short names and the shapes they need.
-const TOOLS: [(&str, &str, &[NamedTool]); 3] = [
+const TOOLS: [(&str, &str, &[NamedTool]); 4] = [
     (
         "Dessiner",
         "Draw",
@@ -644,6 +686,16 @@ const TOOLS: [(&str, &str, &[NamedTool]); 3] = [
             (Action::Show(Dialog::QrCode), "Code QR", "QR code", 0),
         ],
     ),
+    (
+        "Machine",
+        "Machine",
+        &[(
+            Action::Tool(Tool::MoveLaser),
+            "Placer la tête",
+            "Move the head",
+            0,
+        )],
+    ),
 ];
 
 fn tool_count() -> f32 {
@@ -661,7 +713,7 @@ pub fn tools_width(height: f32) -> f32 {
 }
 
 fn named_tools(height: f32) -> bool {
-    height >= tool_count() * TOOL_ROW + 3.0 * 22.0 + 12.0
+    height >= tool_count() * TOOL_ROW + 4.0 * 22.0 + 12.0
 }
 
 pub fn tools(ui: &mut Ui, state: &mut State) {
@@ -806,7 +858,7 @@ pub fn status(ui: &mut Ui, state: &mut State, w: &Workspace) {
             }
         };
         cell(ui, 230.0, selected);
-        if state.step != Step::Tune {
+        {
             for action in [
                 Action::ZoomOut,
                 Action::ZoomIn,

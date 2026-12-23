@@ -6,10 +6,10 @@ use crate::dialogs::Dialogs;
 use crate::estimate::Estimates;
 use crate::i18n::{Explain, Lang};
 use crate::jobs::JobTask;
+use crate::panels::Panel;
 use crate::preview::PreviewWindow;
 use crate::scene::Scene;
 use crate::settings::{AppSettings, Folder, McpTransport, Unit};
-use crate::steps::Step;
 use crate::tune::Tune;
 use crate::unfinished::Unfinished;
 use crate::update::Updater;
@@ -82,8 +82,8 @@ pub struct State {
     /// Layer of new shapes, also shown in the layer panel.
     pub layer: LayerId,
     pub tool: Tool,
-    /// Page on screen.
-    pub step: Step,
+    /// Tab to bring in front.
+    pub show_panel: Option<Panel>,
     pub tune: Tune,
     pub estimates: Estimates,
     /// Copy of a layer to write in another one.
@@ -152,7 +152,7 @@ impl State {
             selection: Vec::new(),
             layer: LayerId::DEFAULT,
             tool: Tool::Select,
-            step: Step::default(),
+            show_panel: None,
             tune: Tune::default(),
             estimates: Estimates::default(),
             copy_layer: None,
@@ -430,7 +430,7 @@ impl State {
             }
             Action::Tool(tool) => {
                 if tool == Tool::MoveLaser {
-                    self.go(Step::Run);
+                    self.show_panel = Some(Panel::Head);
                 }
                 self.choose_tool(tool);
             }
@@ -460,7 +460,6 @@ impl State {
             | Action::ExportGcode
             | Action::Quit
             | Action::Update => {}
-            Action::Go(step) => self.go(step),
         }
     }
 
@@ -478,19 +477,6 @@ impl State {
             );
             self.toast(Tone::Bad, format!("{intro} ({problem})"));
         }
-    }
-
-    pub fn go(&mut self, step: Step) {
-        if step == self.step {
-            return;
-        }
-        self.step = step;
-        self.canvas.cancel();
-        if self.tool == Tool::MoveLaser || step != Step::Draw {
-            self.tool = Tool::Select;
-        }
-        // The bed does not have the same room in each step.
-        self.zoom_to_fit = true;
     }
 
     pub fn choose_tool(&mut self, tool: Tool) {
@@ -513,7 +499,7 @@ impl State {
         match dialog {
             Dialog::Preview => self.preview.toggle(w),
             Dialog::Rotary => {
-                self.go(Step::Tune);
+                self.dialogs.open(Dialog::Tune);
                 self.tune.page = crate::tune::Page::Rotary;
             }
             Dialog::Trace if crate::making::selected_picture(self, w).is_none() => {
