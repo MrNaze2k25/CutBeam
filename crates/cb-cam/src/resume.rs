@@ -26,7 +26,10 @@ struct Modal {
     power: Option<String>,
     /// `M4 S0`, with the `I` of Marlin.
     laser: Option<String>,
-    air: bool,
+    /// `M7` or `M8`.
+    air: Option<String>,
+    /// Height changes since the start.
+    z: f64,
 }
 
 fn word(line: &str, letter: char) -> Option<&str> {
@@ -35,6 +38,7 @@ fn word(line: &str, letter: char) -> Option<&str> {
 
 fn is_move(line: &str) -> bool {
     matches!(line.split_whitespace().next(), Some("G0" | "G1"))
+        && (word(line, 'X').is_some() || word(line, 'Y').is_some())
 }
 
 impl Modal {
@@ -43,14 +47,20 @@ impl Modal {
         match first {
             "M3" | "M4" => self.laser = Some(line.to_owned()),
             "M5" => self.laser = None,
-            "M8" => self.air = true,
-            "M9" => self.air = false,
+            "M7" | "M8" => self.air = Some(first.to_owned()),
+            "M9" => self.air = None,
             "G0" | "G1" => {
                 let number = |letter| word(line, letter)?.parse().ok();
                 self.x = number('X').or(self.x);
                 self.y = number('Y').or(self.y);
+                // Only written between G91 and G90.
+                self.z += number('Z').unwrap_or(0.0);
             }
             _ => {}
+        }
+        // Other codes give their own meaning to these letters.
+        if !matches!(first, "G0" | "G1" | "M3" | "M4" | "M5") {
+            return;
         }
         if let Some(s) = word(line, 'S') {
             self.power = Some(s.to_owned());
@@ -148,7 +158,11 @@ impl Program {
         // The settings of the beginning, laser off.
         let mut out: Vec<String> = Vec::new();
         for l in self.lines.iter().take_while(|l| !is_move(l)) {
-            if l.starts_with("G92 ") || matches!(l.as_str(), "G21" | "G90" | "G94" | "M5 S0") {
+            // Lines added by the user are kept, but nothing may shine yet.
+            if !["M3", "M4", "M7", "M8", "G1"]
+                .iter()
+                .any(|w| l.starts_with(w))
+            {
                 out.push(l.clone());
             }
         }
@@ -156,14 +170,21 @@ impl Program {
             // Nothing had moved yet.
             return Some(self.lines.join("\n") + "\n");
         }
-        if modal.air {
-            out.push("M8".into());
-        }
+        out.extend(modal.air.clone());
         let number = crate::gcode::number;
         if let Some(p) = modal.position() {
             out.push(format!("G0 X{} Y{}", number(p.x), number(p.y)));
         }
-        out.extend(modal.laser.clone());
+        if modal.z != 0.0 {
+            out.extend([
+                "G91".into(),
+                format!("G0 Z{}", number(modal.z)),
+                "G90".into(),
+            ]);
+        }
+        // At zero: the first cut gives the power back.
+        let laser = modal.laser.as_deref().and_then(|l| l.split(" S").next());
+        out.extend(laser.map(|l| format!("{l} S0")));
         let mut restored = false;
         for l in rest {
             modal.read(l);
@@ -204,11 +225,12 @@ mod tests {
             let on = modal.laser.is_some() && modal.power.as_deref().is_some_and(|s| s != "0");
             if line.starts_with("G1") && on {
                 out.push(format!(
-                    "{from:?} {:?} {:?} {:?} {}",
+                    "{from:?} {:?} {:?} {:?} {:?} {:.3}",
                     modal.position(),
                     modal.power,
                     modal.feed,
-                    modal.air
+                    modal.air,
+                    modal.z
                 ));
             }
         }
@@ -221,8 +243,13 @@ mod tests {
         layer.mode = CutMode::Fill;
         layer.air_assist = true;
         layer.interval_mm = 1.0;
+        layer.passes = 2;
+        layer.z_step_mm = 0.5;
+        let mut cut = CutLayer::new(LayerId::DEFAULT);
+        cut.pierce_ms = 200.0;
         let commands = vec![
             Command::UpdateLayer { layer },
+            Command::UpdateLayer { layer: cut },
             Command::add(NewShape::rect(LayerId::Cut(1), 20.0, 20.0, 30.0, 12.0)),
             Command::add(NewShape::rect(LayerId::DEFAULT, 60.0, 20.0, 40.0, 40.0)),
         ];
@@ -231,6 +258,7 @@ mod tests {
             .unwrap();
         let mut options = JobOptions::new(project.bed.clone());
         options.start = start;
+        options.start_gcode = "M106 S9\n".into();
         let toolpath = generate_toolpath(&project, &options).unwrap();
         Program::new(&to_gcode(&toolpath, &options).unwrap())
     }
@@ -252,7 +280,12 @@ mod tests {
                 let first = text.lines().position(|l| l.starts_with("G0")).unwrap();
                 let head: Vec<&str> = text.lines().take(first).collect();
                 assert!(head.contains(&"M5 S0"));
-                assert!(head.iter().all(|l| word(l, 'S').is_none_or(|s| s == "0")));
+                assert!(head.contains(&"M106 S9"));
+                assert!(
+                    head.iter()
+                        .filter(|l| !l.starts_with("M106"))
+                        .all(|l| word(l, 'S').is_none_or(|s| s == "0"))
+                );
                 let zeros = text.lines().filter(|l| l.starts_with("G92 ")).count();
                 assert_eq!(zeros, usize::from(start == StartMode::CurrentPosition));
             }

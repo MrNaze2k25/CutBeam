@@ -58,6 +58,9 @@ struct Reader {
     rapid: bool,
     burnt: Vec<(Point, Point, f64)>,
     burnt_length: f64,
+    /// Height, and lowest one.
+    z: f64,
+    waited: f64,
 }
 
 impl Reader {
@@ -71,7 +74,7 @@ impl Reader {
                 let (letter, value) = word.split_at(1);
                 match letter {
                     "I" => continue,
-                    "G" | "M" | "X" | "Y" | "S" | "F" => {}
+                    "G" | "M" | "X" | "Y" | "Z" | "P" | "S" | "F" => {}
                     _ => panic!("unknown word {word}"),
                 }
                 let v: f64 = value.parse().unwrap();
@@ -79,10 +82,15 @@ impl Reader {
                 match (letter, value) {
                     ("G", "0") => r.rapid = true,
                     ("G", "1") => r.rapid = false,
-                    ("G", "21" | "90" | "94" | "92" | "92.1") => {}
+                    ("G", "21" | "90" | "91" | "94" | "92" | "92.1" | "4") => {}
+                    ("Z", _) => r.z += v,
+                    ("P", _) => {
+                        assert!(r.on && !r.rapid, "a wait without the laser");
+                        r.waited += v;
+                    }
                     ("M", "3" | "4") => r.on = true,
                     ("M", "5") => r.on = false,
-                    ("M", "8" | "9") => {}
+                    ("M", "7" | "8" | "9") => {}
                     ("X", _) => (r.x, moved) = (v, true),
                     ("Y", _) => (r.y, moved) = (v, true),
                     ("S", _) => r.s = v,
@@ -519,4 +527,137 @@ fn a_rotary_turns_the_drawing_around_the_object() {
     // There is no origin on a turning object.
     options.start = StartMode::Absolute;
     assert!(generate_toolpath(&job.project, &options).is_err());
+}
+
+#[test]
+fn cutting_extras() {
+    let mut job = Job::new(CutMode::Line);
+    job.rect(LayerId::DEFAULT, 50.0, 50.0, 40.0, 40.0);
+    job.rect(LayerId::DEFAULT, 60.0, 60.0, 10.0, 10.0);
+    let run = |job: &Job, options: &JobOptions| {
+        let toolpath = generate_toolpath(&job.project, options).unwrap();
+        (
+            Reader::run(&to_gcode(&toolpath, options).unwrap()),
+            JobStats::compute(&toolpath, options),
+        )
+    };
+    let options = job.options();
+    let (plain, before) = run(&job, &options);
+    assert!(close(plain.burnt_length, 200.0, 0.01));
+
+    // Overcut and lead-in lengthen each of the two outlines.
+    job.layer(LayerId::DEFAULT, |l| {
+        l.overcut_mm = 0.5;
+        l.lead_in_mm = 2.0;
+        l.pierce_ms = 250.0;
+    });
+    let (extra, after) = run(&job, &options);
+    assert!(
+        close(extra.burnt_length, 205.0, 0.01),
+        "{}",
+        extra.burnt_length
+    );
+    assert!(close(extra.waited, 0.5, 1e-6));
+    assert!(after.estimated_duration_sec > before.estimated_duration_sec + 0.5);
+    // The start of the big one is outside of the part, the hole's is inside.
+    let part = Rect::new(50.0, 50.0, 90.0, 90.0).inflate(-0.01, -0.01);
+    let hole = Rect::new(60.0, 60.0, 70.0, 70.0);
+    let starts: Vec<Point> = extra
+        .burnt
+        .windows(2)
+        .filter(|w| w[0].1.distance(w[1].0) > 1.0)
+        .map(|w| w[1].0)
+        .chain([extra.burnt[0].0])
+        .collect();
+    assert_eq!(starts.len(), 2);
+    assert!(
+        starts
+            .iter()
+            .all(|p| !part.contains(*p) || hole.contains(*p))
+    );
+    assert_eq!(starts.iter().filter(|p| hole.contains(**p)).count(), 1);
+
+    // Each pass goes lower, and the head comes back up at the end.
+    job.layer(LayerId::DEFAULT, |l| {
+        *l = CutLayer::new(LayerId::DEFAULT);
+        l.passes = 3;
+        l.z_step_mm = 1.5;
+    });
+    let toolpath = generate_toolpath(&job.project, &options).unwrap();
+    let gcode = to_gcode(&toolpath, &options).unwrap();
+    assert_eq!(gcode.matches("G0 Z-1.5").count(), 2);
+    assert!(Reader::run(&gcode).z.abs() < 1e-9);
+
+    // Dashes of 3 mm every 4 mm: three quarters are left.
+    job.layer(LayerId::DEFAULT, |l| {
+        *l = CutLayer::new(LayerId::DEFAULT);
+        l.perforated = true;
+    });
+    let (dashed, _) = run(&job, &options);
+    assert!(
+        close(dashed.burnt_length, 150.0, 0.2),
+        "{}",
+        dashed.burnt_length
+    );
+}
+
+#[test]
+fn job_settings_of_the_user() {
+    let mut job = Job::new(CutMode::Line);
+    job.rect(LayerId::DEFAULT, 10.0, 10.0, 80.0, 80.0);
+    job.rect(LayerId::DEFAULT, 40.0, 40.0, 10.0, 10.0);
+    job.layer(LayerId::DEFAULT, |l| l.air_assist = true);
+    let mut options = job.options();
+    options.inner_first = false;
+    options.shortest_path = false;
+    options.air = AirOutput::M7;
+    options.park = Some([150.0, 120.0]);
+    options.start_gcode = "  M106 \n\n".into();
+    options.end_gcode = "M107".into();
+    let toolpath = generate_toolpath(&job.project, &options).unwrap();
+    let gcode = to_gcode(&toolpath, &options).unwrap();
+    let lines: Vec<&str> = gcode.lines().collect();
+    let at = |text: &str| lines.iter().position(|l| l.starts_with(text)).unwrap();
+    // As drawn: the big one first.
+    assert_eq!(lines[at("G0")], "G0 X10 Y10");
+    assert!(at("M106") < at("M7") && at("M7") < at("G1"));
+    assert!(at("G0 X150 Y120") < at("M107"));
+    assert_eq!(*lines.last().unwrap(), "M5 S0");
+}
+
+#[test]
+fn fill_extras() {
+    let mut job = Job::new(CutMode::Fill);
+    job.rect(LayerId::DEFAULT, 50.0, 50.0, 20.0, 10.0);
+    let options = job.options();
+    let run = |job: &Job| {
+        let toolpath = generate_toolpath(&job.project, &options).unwrap();
+        Reader::run(&to_gcode(&toolpath, &options).unwrap())
+    };
+    let plain = run(&job);
+    job.layer(LayerId::DEFAULT, |l| {
+        l.outline = true;
+        // For cutting only.
+        l.pierce_ms = 500.0;
+    });
+    let outlined = run(&job);
+    assert!(close(
+        outlined.burnt_length - plain.burnt_length,
+        60.0,
+        0.05
+    ));
+    assert_eq!(outlined.waited, 0.0);
+
+    job.layer(LayerId::DEFAULT, |l| {
+        l.outline = false;
+        l.scan_offset_mm = 0.2;
+    });
+    for (from, to, _) in run(&job).burnt {
+        // Only the way back moves.
+        let shift = if to.x > from.x { 0.0 } else { 0.2 };
+        assert!(
+            close(from.x.min(to.x), 50.0 + shift, 2e-3),
+            "{from:?} {to:?}"
+        );
+    }
 }

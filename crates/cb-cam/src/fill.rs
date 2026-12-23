@@ -90,6 +90,8 @@ pub(crate) struct RowWriter {
     limits: Option<Rect>,
     overscan: f64,
     bidirectional: bool,
+    /// Shift of the rows that go backwards.
+    back_shift: f64,
     reverse: bool,
 }
 
@@ -101,6 +103,7 @@ impl RowWriter {
             limits,
             overscan: layer.overscan_mm,
             bidirectional: layer.bidirectional,
+            back_shift: layer.scan_offset_mm,
             reverse: false,
         }
     }
@@ -132,7 +135,8 @@ impl RowWriter {
     }
 
     fn group(&self, builder: &mut Builder, y: f64, spans: &[Span]) -> Result<(), CamError> {
-        let at = |x: f64| self.to_bed * Point::new(x, y);
+        let shift = if self.reverse { self.back_shift } else { 0.0 };
+        let at = |x: f64| self.to_bed * Point::new(x + shift, y);
         let (Some(first), Some(last)) = (spans.first(), spans.last()) else {
             return Ok(());
         };

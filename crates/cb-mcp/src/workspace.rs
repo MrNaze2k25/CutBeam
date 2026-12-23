@@ -1,8 +1,8 @@
 //! State shared by the interface and the server.
 
 use cb_cam::{
-    Anchor, CamError, GCodeDialect, JobOptions, LayerOrder, PowerMode, Rotary, StartMode, Toolpath,
-    generate_toolpath, to_gcode,
+    AirOutput, Anchor, CamError, GCodeDialect, JobOptions, LayerOrder, PowerMode, Rotary,
+    StartMode, Toolpath, generate_toolpath, to_gcode,
 };
 use cb_controller::{
     Catalog, Controller, FirmwareKind, MachineProfile, MaterialSetting, Operation,
@@ -28,6 +28,12 @@ pub struct JobSettings {
     pub anchor: Anchor,
     pub order: LayerOrder,
     pub return_home: bool,
+    pub park: Option<[f64; 2]>,
+    pub inner_first: bool,
+    pub shortest_path: bool,
+    pub air: AirOutput,
+    pub start_gcode: String,
+    pub end_gcode: String,
     pub tolerance_mm: f64,
     pub rotary: Rotary,
 }
@@ -45,6 +51,12 @@ impl Default for JobSettings {
             anchor: Anchor::default(),
             order: LayerOrder::EngraveFirst,
             return_home: true,
+            park: None,
+            inner_first: true,
+            shortest_path: true,
+            air: AirOutput::default(),
+            start_gcode: String::new(),
+            end_gcode: String::new(),
             tolerance_mm: 0.01,
             rotary: Rotary::default(),
         }
@@ -158,6 +170,12 @@ impl Workspace {
             rapid_speed_mm_min: s.max_speed_mm_min,
             acceleration_mm_s2: s.acceleration_mm_s2,
             return_home: s.return_home,
+            park: s.park,
+            inner_first: s.inner_first,
+            shortest_path: s.shortest_path,
+            air: s.air,
+            start_gcode: s.start_gcode.clone(),
+            end_gcode: s.end_gcode.clone(),
             tolerance_mm: s.tolerance_mm,
             only,
             ..JobOptions::new(self.project.bed.clone())

@@ -256,7 +256,7 @@ impl Simulator {
                 ('G', 91.0) => self.relative = true,
                 ('G', 92.0) => set_offset = true,
                 ('G', 92.1) => self.offset = [0.0; 2],
-                ('G', 21.0 | 94.0) | ('M', 8.0 | 9.0) => {}
+                ('G', 21.0 | 94.0 | 4.0) | ('M', 7.0..=9.0) | ('Z' | 'P', _) => {}
                 ('M', 3.0 | 4.0) => self.laser_on = true,
                 ('M', 5.0) => self.laser_on = false,
                 ('X', v) => target[0] = Some(v),

@@ -183,6 +183,39 @@ pub struct CutLayer {
     /// Length left uncut at each tab.
     #[serde(default = "default_tab_width")]
     pub tab_width_mm: f64,
+    /// The head goes down by this much before each new pass.
+    #[serde(default)]
+    pub z_step_mm: f64,
+    /// Goes on past the start of a closed outline, to be sure it is cut.
+    #[serde(default)]
+    pub overcut_mm: f64,
+    /// Starts this far in the waste, to keep the first mark off the part.
+    #[serde(default)]
+    pub lead_in_mm: f64,
+    /// Waits with the laser on at the start of each outline.
+    #[serde(default)]
+    pub pierce_ms: f64,
+    /// Cuts and skips by turns.
+    #[serde(default)]
+    pub perforated: bool,
+    #[serde(default = "default_dash")]
+    pub dash_mm: f64,
+    #[serde(default = "default_skip")]
+    pub skip_mm: f64,
+    /// Follows the outline after filling it.
+    #[serde(default)]
+    pub outline: bool,
+    /// Moves the sweeps that go backwards, when the two ways do not line up.
+    #[serde(default)]
+    pub scan_offset_mm: f64,
+}
+
+fn default_dash() -> f64 {
+    3.0
+}
+
+fn default_skip() -> f64 {
+    1.0
 }
 
 fn default_true() -> bool {
@@ -214,6 +247,15 @@ impl CutLayer {
             cross_hatch: false,
             bidirectional: true,
             tab_width_mm: default_tab_width(),
+            z_step_mm: 0.0,
+            overcut_mm: 0.0,
+            lead_in_mm: 0.0,
+            pierce_ms: 0.0,
+            perforated: false,
+            dash_mm: default_dash(),
+            skip_mm: default_skip(),
+            outline: false,
+            scan_offset_mm: 0.0,
         }
     }
 
@@ -237,6 +279,14 @@ impl CutLayer {
             ("overscan_mm", self.overscan_mm, 0.0, 50.0),
             ("fill_angle_deg", self.fill_angle_deg, -360.0, 360.0),
             ("tab_width_mm", self.tab_width_mm, 0.0, 50.0),
+            ("z_step_mm", self.z_step_mm, 0.0, 20.0),
+            ("overcut_mm", self.overcut_mm, 0.0, 20.0),
+            ("lead_in_mm", self.lead_in_mm, 0.0, 20.0),
+            // A still beam sets things on fire: never for long.
+            ("pierce_ms", self.pierce_ms, 0.0, 3000.0),
+            ("dash_mm", self.dash_mm, 0.1, 100.0),
+            ("skip_mm", self.skip_mm, 0.1, 100.0),
+            ("scan_offset_mm", self.scan_offset_mm, -2.0, 2.0),
         ];
         for (field, value, min, max) in limits {
             // The negated test also rejects NaN.
@@ -296,13 +346,15 @@ mod tests {
     fn validation_rejects_bad_numbers() {
         let ok = CutLayer::new(LayerId::Cut(1));
         assert_eq!(ok.validate(), Ok(()));
-        let edits: [fn(&mut CutLayer); 6] = [
+        let edits: [fn(&mut CutLayer); 8] = [
             |l| l.speed_mm_per_min = f64::NAN,
             |l| l.speed_mm_per_min = 0.0,
             |l| l.max_power_pct = 101.0,
             |l| l.passes = 0,
             |l| l.interval_mm = 0.0,
             |l| l.min_power_pct = 90.0,
+            |l| l.pierce_ms = 60_000.0,
+            |l| l.skip_mm = 0.0,
         ];
         for edit in edits {
             let mut layer = ok.clone();

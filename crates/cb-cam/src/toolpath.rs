@@ -23,10 +23,20 @@ pub struct CutSegment {
     pub speed_mm_min: f32,
 }
 
+/// Wait with the laser on, to go through thick material.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dwell {
+    pub at: Point,
+    pub power_pct: f32,
+    pub speed_mm_min: f32,
+    pub seconds: f32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Move {
     Rapid(RapidMove),
     Cut(CutSegment),
+    Dwell(Dwell),
 }
 
 impl Move {
@@ -34,6 +44,7 @@ impl Move {
         match self {
             Self::Rapid(m) => (m.from, m.to),
             Self::Cut(m) => (m.from, m.to),
+            Self::Dwell(d) => (d.at, d.at),
         }
     }
 
@@ -46,6 +57,7 @@ impl Move {
         match self {
             Self::Rapid(_) => 0.0,
             Self::Cut(c) => c.power_pct,
+            Self::Dwell(d) => d.power_pct,
         }
     }
 
@@ -61,6 +73,8 @@ pub struct Block {
     /// Starts at 1.
     pub pass: u32,
     pub air_assist: bool,
+    /// How far the head is below its first height.
+    pub depth_mm: f64,
     pub moves: Vec<Move>,
 }
 
@@ -162,6 +176,16 @@ impl Builder {
         self.push(Move::Cut(segment), to)
     }
 
+    pub fn dwell(&mut self, power_pct: f64, milliseconds: f64) -> Result<(), CamError> {
+        let dwell = Dwell {
+            at: self.at,
+            power_pct: power_pct as f32,
+            speed_mm_min: self.speed,
+            seconds: (milliseconds / 1000.0) as f32,
+        };
+        self.push(Move::Dwell(dwell), self.at)
+    }
+
     pub fn too_large(&self) -> CamError {
         CamError::TooLarge(self.layer)
     }
@@ -252,8 +276,19 @@ fn add_layer(
     if layer.mode != CutMode::Line && lines.iter().any(|(l, _)| l.iter().any(|p| !p.closed)) {
         toolpath.warnings.push(Warning::OpenLinesIgnored(layer.id));
     }
+    // The outline of a fill is plain: the cutting settings are not for it.
+    let plain = CutLayer {
+        kerf_mm: 0.0,
+        tab_width_mm: 0.0,
+        overcut_mm: 0.0,
+        lead_in_mm: 0.0,
+        pierce_ms: 0.0,
+        perforated: false,
+        ..layer.clone()
+    };
     let contours = match layer.mode {
         CutMode::Line => line::prepare(&lines, layer),
+        CutMode::Fill | CutMode::OffsetFill if layer.outline => line::prepare(&lines, &plain),
         _ => Vec::new(),
     };
     for pass in 1..=layer.passes {
@@ -265,9 +300,12 @@ fn add_layer(
             }
         }
         match layer.mode {
-            CutMode::Line => line::cut(&mut builder, &contours, layer)?,
+            CutMode::Line => line::cut(&mut builder, &contours, layer, options)?,
             CutMode::Fill | CutMode::Image => fill::sweep(&mut builder, &area, layer, limits)?,
             CutMode::OffsetFill => fill::rings(&mut builder, &area, layer)?,
+        }
+        if layer.mode != CutMode::Line {
+            line::cut(&mut builder, &contours, &plain, options)?;
         }
         if !builder.moves.is_empty() {
             *at = builder.at;
@@ -275,6 +313,7 @@ fn add_layer(
                 layer: layer.id,
                 pass,
                 air_assist: layer.air_assist,
+                depth_mm: layer.z_step_mm * f64::from(pass - 1),
                 moves: builder.moves,
             });
         }

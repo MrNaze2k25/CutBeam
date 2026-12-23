@@ -16,10 +16,14 @@ mod toolpath;
 
 pub use gcode::{GCodeDialect, frame_gcode, to_gcode};
 pub use material_test::MaterialTest;
-pub use options::{Anchor, JobOptions, LayerOrder, PowerMode, Rotary, RotaryKind, StartMode};
+pub use options::{
+    AirOutput, Anchor, JobOptions, LayerOrder, PowerMode, Rotary, RotaryKind, StartMode,
+};
 pub use resume::Program;
 pub use stats::{JobStats, Timeline};
-pub use toolpath::{Block, CutSegment, Move, RapidMove, Toolpath, Warning, generate_toolpath};
+pub use toolpath::{
+    Block, CutSegment, Dwell, Move, RapidMove, Toolpath, Warning, generate_toolpath,
+};
 
 /// Moves one job may hold. Beyond it, the settings are almost surely wrong.
 pub const MAX_MOVES: usize = 12_000_000;

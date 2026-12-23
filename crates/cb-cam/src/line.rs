@@ -1,10 +1,11 @@
 //! `Line` mode: following outlines, with kerf, tabs and cutting order.
 
 use crate::CamError;
+use crate::options::JobOptions;
 use crate::toolpath::Builder;
 use cb_core::CutLayer;
 use cb_core::geom::{FillRule, Join, Polyline, Region};
-use cb_core::kurbo::{Point, Rect};
+use cb_core::kurbo::{Point, Rect, Vec2};
 use cb_core::shape::Leaf;
 
 /// Above this count, the order is left as drawn to keep the wait short.
@@ -136,14 +137,17 @@ pub(crate) fn cut(
     builder: &mut Builder,
     contours: &[Contour],
     layer: &CutLayer,
+    options: &JobOptions,
 ) -> Result<(), CamError> {
-    let sorted = contours.len() <= MAX_SORTED;
+    let sorted = options.shortest_path && contours.len() <= MAX_SORTED;
     let mut waiting: Vec<&Contour> = contours.iter().collect();
-    waiting.sort_by_key(|c| std::cmp::Reverse(c.depth));
+    if options.inner_first {
+        waiting.sort_by_key(|c| std::cmp::Reverse(c.depth));
+    }
     // Contours that still have something uncut inside them.
     while !waiting.is_empty() {
         let index = if sorted {
-            nearest(&waiting, builder.at)
+            nearest(&waiting, builder.at, options.inner_first)
         } else {
             0
         };
@@ -153,7 +157,7 @@ pub(crate) fn cut(
     Ok(())
 }
 
-fn nearest(waiting: &[&Contour], at: Point) -> usize {
+fn nearest(waiting: &[&Contour], at: Point, inner_first: bool) -> usize {
     let distance = |c: &Contour| {
         let line = &c.line;
         let ends = [line.points.first(), line.points.last()];
@@ -186,7 +190,7 @@ fn nearest(waiting: &[&Contour], at: Point) -> usize {
     order
         .into_iter()
         .map(|(_, i)| i)
-        .find(|i| !blocked(waiting[*i]))
+        .find(|i| !inner_first || !blocked(waiting[*i]))
         .unwrap_or(0)
 }
 
@@ -194,26 +198,78 @@ fn follow(builder: &mut Builder, contour: &Contour, layer: &CutLayer) -> Result<
     let line = &contour.line;
     let gaps = gaps(contour, layer);
     if gaps.is_empty() {
-        let points = start_near(line, builder.at);
-        for (i, p) in points.iter().enumerate() {
-            if i == 0 {
-                builder.rapid(*p)?;
-            } else {
-                builder.cut(*p, layer.max_power_pct)?;
+        let mut points = start_near(line, builder.at);
+        if line.closed {
+            overcut(&mut points, layer.overcut_mm);
+            if let Some(start) = lead_in(contour, &points, layer.lead_in_mm) {
+                points.insert(0, start);
             }
         }
-        return Ok(());
+        return burn(builder, &points, layer, true);
     }
-    for piece in pieces(line, &gaps) {
-        for (i, p) in piece.iter().enumerate() {
-            if i == 0 {
-                builder.rapid(*p)?;
-            } else {
-                builder.cut(*p, layer.max_power_pct)?;
-            }
-        }
+    for (i, piece) in pieces(line, &gaps).iter().enumerate() {
+        burn(builder, piece, layer, i == 0)?;
     }
     Ok(())
+}
+
+fn burn(
+    builder: &mut Builder,
+    points: &[Point],
+    layer: &CutLayer,
+    pierce: bool,
+) -> Result<(), CamError> {
+    let Some((first, others)) = points.split_first() else {
+        return Ok(());
+    };
+    builder.rapid(*first)?;
+    if pierce && layer.pierce_ms > 0.0 {
+        builder.dwell(layer.max_power_pct, layer.pierce_ms)?;
+    }
+    for p in others {
+        builder.cut(*p, layer.max_power_pct)?;
+    }
+    Ok(())
+}
+
+/// Repeats the beginning of a loop, for `length`.
+fn overcut(points: &mut Vec<Point>, length: f64) {
+    let mut left = length;
+    let start = points.clone();
+    for pair in start.windows(2) {
+        let edge = pair[0].distance(pair[1]);
+        if left <= 0.0 || edge <= 0.0 {
+            break;
+        }
+        points.push(pair[0].lerp(pair[1], (left / edge).min(1.0)));
+        left -= edge;
+    }
+}
+
+/// Point in the waste, in front of the start of a loop. Closer when there is
+/// no room, as in a small hole.
+fn lead_in(contour: &Contour, points: &[Point], length: f64) -> Option<Point> {
+    let line = &contour.line;
+    let count = line.points.len();
+    if length <= 0.0 || count < 3 {
+        return None;
+    }
+    let (start, next, last) = (points[0], points[1], points[count - 1]);
+    // To the right of the travel: outside of a contour that turns left.
+    let right = |v: Vec2| Vec2::new(v.y, -v.x) / v.hypot().max(1e-9);
+    let mut away = right(start - last) + right(next - start);
+    if away.hypot() < 0.1 {
+        away = right(next - start);
+    }
+    // The waste is around the part, but inside its holes.
+    let hole = !contour.depth.is_multiple_of(2);
+    if (line.signed_area() < 0.0) != hole {
+        away = -away;
+    }
+    let away = away / away.hypot().max(1e-9);
+    (0..6)
+        .map(|i| start + away * length / f64::from(1 << i))
+        .find(|p| line.contains(*p) == hole)
 }
 
 /// Points in travel order: a loop starts at its nearest corner, an open line at
@@ -244,14 +300,14 @@ fn start_near(line: &Polyline, at: Point) -> Vec<Point> {
 fn gaps(contour: &Contour, layer: &CutLayer) -> Vec<(f64, f64)> {
     let half = (layer.tab_width_mm + layer.kerf_mm) / 2.0;
     let length = contour.line.length();
+    let mut raw = dashes(length, layer);
     if contour.tabs.is_empty() || layer.tab_width_mm <= 0.0 {
-        return Vec::new();
+        return raw;
     }
     if half * 2.0 * contour.tabs.len() as f64 >= length {
         // The tabs would leave nothing to cut.
         return vec![(0.0, length)];
     }
-    let mut raw: Vec<(f64, f64)> = Vec::new();
     for t in &contour.tabs {
         let (a, b) = (t - half, t + half);
         if a < 0.0 && contour.line.closed {
@@ -271,6 +327,22 @@ fn gaps(contour: &Contour, layer: &CutLayer) -> Vec<(f64, f64)> {
         }
     }
     merged
+}
+
+/// Skipped parts of a perforated line. The dashes are stretched a little, so
+/// that a loop ends on a full one.
+fn dashes(length: f64, layer: &CutLayer) -> Vec<(f64, f64)> {
+    let period = layer.dash_mm + layer.skip_mm;
+    if !layer.perforated || period <= 0.0 || length < period {
+        return Vec::new();
+    }
+    let count = (length / period).round().max(1.0);
+    let period = length / count;
+    let dash = period * layer.dash_mm / (layer.dash_mm + layer.skip_mm);
+    (0..count as usize)
+        .map(|i| i as f64 * period)
+        .map(|start| (start + dash, start + period))
+        .collect()
 }
 
 /// Parts of the line between the gaps.

@@ -114,6 +114,7 @@ impl MaterialTest {
                     layer: layer.id,
                     pass,
                     air_assist: layer.air_assist,
+                    depth_mm: 0.0,
                     moves: builder.moves,
                 });
             }

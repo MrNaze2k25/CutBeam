@@ -3,7 +3,7 @@
 
 use crate::CamError;
 use crate::options::{JobOptions, PowerMode, StartMode};
-use crate::toolpath::{Move, Toolpath};
+use crate::toolpath::{Dwell, Move, Toolpath};
 use cb_core::kurbo::{Point, Rect};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
@@ -69,6 +69,40 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Lines written by the user. The laser is off after them, whatever they
+    /// did.
+    fn own_lines(&mut self, text: &str) {
+        let mut some = false;
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            self.line(line);
+            some = true;
+        }
+        if some {
+            self.line("M5 S0");
+        }
+    }
+
+    fn lower(&mut self, by: f64) {
+        self.line("G91");
+        self.line(&format!("G0 Z{}", number(-by)));
+        self.line("G90");
+    }
+
+    fn dwell(&mut self, d: &Dwell) {
+        let power = number((f64::from(d.power_pct) / 100.0 * self.options.s_max).round());
+        self.feed = number(f64::from(d.speed_mm_min));
+        // A still beam only shines after a G1, and in constant power.
+        self.line(&format!("G1 F{}", self.feed));
+        self.line(&format!("M3 S{power}"));
+        self.line(&match self.options.dialect {
+            GCodeDialect::Grbl => format!("G4 P{}", number(f64::from(d.seconds))),
+            GCodeDialect::Marlin => format!("G4 P{:.0}", d.seconds * 1000.0),
+        });
+        self.line("M5 S0");
+        self.line(self.laser_on_word());
+        self.power = "0".into();
+    }
+
     fn laser_on_word(&self) -> &'static str {
         match (self.options.dialect, self.options.power_mode) {
             (GCodeDialect::Grbl, PowerMode::Dynamic) => "M4 S0",
@@ -81,9 +115,14 @@ impl<'a> Writer<'a> {
     fn footer(&mut self) {
         self.line("M5 S0");
         self.line("M9");
-        if self.options.return_home {
-            self.line("G0 X0 Y0");
+        match self.options.park {
+            Some([x, y]) if self.options.start == StartMode::Absolute => {
+                self.travel("G0", Point::new(x, y), 0.0, None);
+            }
+            _ if self.options.return_home => self.line("G0 X0 Y0"),
+            _ => {}
         }
+        self.own_lines(&self.options.end_gcode);
         if self.options.start == StartMode::CurrentPosition {
             self.line("G92.1");
         }
@@ -137,12 +176,18 @@ pub fn to_gcode(toolpath: &Toolpath, options: &JobOptions) -> Result<String, Cam
     let bounds = toolpath.burn_bounds().ok_or(CamError::NothingToBurn)?;
     let mut w = Writer::new(options, options.program_zero(bounds));
     w.header();
+    w.own_lines(&options.start_gcode);
     let mut air = false;
+    let mut depth = 0.0;
     for block in &toolpath.blocks {
         w.line(&format!("; {} pass {}", block.layer, block.pass));
         if block.air_assist != air {
             air = block.air_assist;
-            w.line(if air { "M8" } else { "M9" });
+            w.line(if air { options.air.word() } else { "M9" });
+        }
+        if (block.depth_mm - depth).abs() > 1e-6 {
+            w.lower(block.depth_mm - depth);
+            depth = block.depth_mm;
         }
         let on = w.laser_on_word();
         w.line(on);
@@ -150,6 +195,7 @@ pub fn to_gcode(toolpath: &Toolpath, options: &JobOptions) -> Result<String, Cam
         for m in &block.moves {
             match m {
                 Move::Rapid(r) => w.travel("G0", r.to, 0.0, None),
+                Move::Dwell(d) => w.dwell(d),
                 Move::Cut(c) => w.travel(
                     "G1",
                     c.to,
@@ -160,6 +206,9 @@ pub fn to_gcode(toolpath: &Toolpath, options: &JobOptions) -> Result<String, Cam
         }
         w.line("M5 S0");
         w.power = "0".into();
+    }
+    if depth > 0.0 {
+        w.lower(-depth);
     }
     w.footer();
     Ok(w.out)

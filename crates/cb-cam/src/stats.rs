@@ -46,8 +46,9 @@ impl Timeline {
                 end += 1;
             }
             let run = &moves[start..end];
+            let waits: f64 = run.iter().map(|m| wait(m)).sum();
             let distance: f64 = run.iter().map(|m| m.length()).sum();
-            let duration = trapezoid(distance, speed, options.acceleration_mm_s2);
+            let duration = trapezoid(distance, speed, options.acceleration_mm_s2) + waits;
             let begin = clock;
             let mut walked = 0.0;
             for m in run {
@@ -97,6 +98,14 @@ fn speed_mm_s(m: &Move, options: &JobOptions) -> f64 {
     match m {
         Move::Rapid(_) => options.rapid_speed_mm_min / 60.0,
         Move::Cut(c) => f64::from(c.speed_mm_min) / 60.0,
+        Move::Dwell(d) => f64::from(d.speed_mm_min) / 60.0,
+    }
+}
+
+fn wait(m: &Move) -> f64 {
+    match m {
+        Move::Dwell(d) => f64::from(d.seconds),
+        _ => 0.0,
     }
 }
 

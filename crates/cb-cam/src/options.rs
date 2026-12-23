@@ -122,6 +122,23 @@ impl Rotary {
     }
 }
 
+/// Output that drives the air pump.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AirOutput {
+    #[default]
+    M8,
+    M7,
+}
+
+impl AirOutput {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::M8 => "M8",
+            Self::M7 => "M7",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobOptions {
     pub dialect: GCodeDialect,
@@ -139,6 +156,16 @@ pub struct JobOptions {
     pub only: Option<Vec<ShapeId>>,
     /// Go back to the machine origin, or to the start point, at the end.
     pub return_home: bool,
+    /// Go to this place of the bed at the end instead.
+    pub park: Option<[f64; 2]>,
+    /// Holes before the outline around them, so that parts do not move.
+    pub inner_first: bool,
+    /// Nearest outline next, instead of the order of the drawing.
+    pub shortest_path: bool,
+    pub air: AirOutput,
+    /// Lines added by the user, before and after the job.
+    pub start_gcode: String,
+    pub end_gcode: String,
     /// Largest gap between a curve and the moves that follow it.
     pub tolerance_mm: f64,
     /// Such a job always starts from the current position.
@@ -159,6 +186,12 @@ impl JobOptions {
             bed,
             only: None,
             return_home: true,
+            park: None,
+            inner_first: true,
+            shortest_path: true,
+            air: AirOutput::default(),
+            start_gcode: String::new(),
+            end_gcode: String::new(),
             tolerance_mm: cb_core::geom::DEFAULT_TOLERANCE_MM,
             rotary: None,
         }
@@ -177,6 +210,9 @@ impl JobOptions {
         }
         if !(0.0001..=1.0).contains(&self.tolerance_mm) {
             return Err(CamError::BadOption("tolerance_mm"));
+        }
+        if self.park.is_some_and(|p| !p.iter().all(|v| v.is_finite())) {
+            return Err(CamError::BadOption("park"));
         }
         if !self.bed.is_valid() {
             return Err(CamError::BadOption("bed"));
