@@ -54,6 +54,10 @@ pub(crate) enum Event {
     Firmware(FirmwareInfo),
     Console(ConsoleLine),
     JobFinished,
+    /// Homing worked. The head is at this place, when the machine tells it.
+    Homed(Option<[f64; 2]>),
+    /// The numbers of the machine may not match the head any more.
+    PositionLost,
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +99,10 @@ pub(crate) struct Worker {
     stopping: Option<Instant>,
     aiming: Option<Instant>,
     offset: [f64; 2],
+    /// Homing has just ended: the next status says where the head is.
+    homed: bool,
+    /// The next greeting answers a reset asked by CutBeam.
+    reset_asked: bool,
     /// Laser state of the running job, to restore it after a Marlin pause.
     laser_word: String,
     laser_power: String,
@@ -128,6 +136,8 @@ impl Worker {
             stopping: None,
             aiming: None,
             offset: [0.0; 2],
+            homed: false,
+            reset_asked: false,
             laser_word: "M5".into(),
             laser_power: "S0".into(),
         }
@@ -338,6 +348,7 @@ impl Worker {
         self.queue.clear();
         self.in_flight.clear();
         self.input.clear();
+        self.reset_asked = true;
         self.link.write_all(&[RESET])
     }
 
@@ -374,6 +385,7 @@ impl Worker {
                 self.in_flight.clear();
                 self.job_active = false;
                 self.stopping = None;
+                self.emit(Event::PositionLost);
                 self.set_state(ControllerState::Alarm(code));
             }
             Response::Status(status) => self.follow(status)?,
@@ -384,6 +396,9 @@ impl Worker {
                 self.say(Direction::Received, line);
                 self.firmware.learn(&text);
                 self.in_flight.clear();
+                if !std::mem::take(&mut self.reset_asked) && matches!(self.phase, Phase::Ready) {
+                    self.emit(Event::PositionLost);
+                }
                 if self.job_active {
                     self.queue.clear();
                     self.job_active = false;
@@ -420,12 +435,19 @@ impl Worker {
         if sent.job && self.job_active {
             self.progress.done += 1;
             self.emit(Event::Progress(self.progress));
-            if let Some(code) = error {
+            if let Some(code) = &error {
                 self.say(
                     Direction::Problem,
                     format!("error {code}: line {} ({})", self.progress.done, sent.text),
                 );
                 return self.stop();
+            }
+        }
+        if error.is_none() {
+            if sent.text == "$H" {
+                self.homed = true;
+            } else if sent.text.starts_with("G28") {
+                self.emit(Event::Homed(None));
             }
         }
         if sent.text == "$H" || sent.text.starts_with("G28") {
@@ -461,6 +483,10 @@ impl Worker {
         });
         if let Some(position) = position {
             self.emit(Event::Position(position));
+            if self.homed && status.state == MachineState::Idle {
+                self.homed = false;
+                self.emit(Event::Homed(Some(position)));
+            }
         }
         if !matches!(self.phase, Phase::Ready) {
             return Ok(());

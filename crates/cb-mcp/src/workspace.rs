@@ -1,18 +1,21 @@
 //! State shared by the interface and the server.
 
 use cb_cam::{
-    AirOutput, Anchor, CamError, GCodeDialect, JobOptions, LayerOrder, PowerMode, Rotary,
+    AirOutput, Anchor, CamError, GCodeDialect, JobOptions, LayerOrder, PowerMode, Program, Rotary,
     StartMode, Toolpath, generate_toolpath, to_gcode,
 };
 use cb_controller::{
-    Catalog, Controller, FirmwareKind, MachineProfile, MaterialSetting, Operation,
+    Catalog, Controller, ControllerError, ControllerState, FirmwareKind, MachineProfile,
+    MaterialSetting, Operation, Reference,
 };
+use cb_core::kurbo::{Point, Rect, Vec2};
 use cb_core::{
     Command, CommandError, CommandRegistry, CutLayer, CutMode, Outcome, Project, ShapeId,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Machine and job settings kept between sessions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,6 +39,9 @@ pub struct JobSettings {
     pub end_gcode: String,
     pub tolerance_mm: f64,
     pub rotary: Rotary,
+    /// The machine has switches to find its origin. `None`: as its profile
+    /// says.
+    pub homing: Option<bool>,
 }
 
 impl Default for JobSettings {
@@ -59,6 +65,7 @@ impl Default for JobSettings {
             end_gcode: String::new(),
             tolerance_mm: 0.01,
             rotary: Rotary::default(),
+            homing: None,
         }
     }
 }
@@ -66,6 +73,7 @@ impl Default for JobSettings {
 impl JobSettings {
     /// Takes the values of a profile and keeps the user's job preferences.
     pub fn use_profile(&mut self, profile: &MachineProfile) {
+        self.homing = None;
         self.firmware = profile.firmware;
         self.power_mode = if profile.dynamic_power_m4 {
             PowerMode::Dynamic
@@ -96,6 +104,21 @@ pub fn layer_for_material(layer: &CutLayer, setting: &MaterialSetting) -> CutLay
     }
 }
 
+/// Why a job does not start.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum StartError {
+    #[error(
+        "nobody knows where the head is on the bed: home the machine, or put the head on the origin corner and say so"
+    )]
+    PositionUnknown,
+    #[error("the head would leave the bed by {0:.0} mm and hit the frame")]
+    LeavesBed(f64),
+    #[error(transparent)]
+    Cam(#[from] CamError),
+    #[error(transparent)]
+    Controller(#[from] ControllerError),
+}
+
 #[derive(Default)]
 pub struct Workspace {
     pub project: Project,
@@ -106,6 +129,8 @@ pub struct Workspace {
     pub path: Option<PathBuf>,
     /// Revision of the registry when the project was last saved.
     pub saved_revision: u64,
+    /// Where the last manual move ends, and when it was asked.
+    jog: Option<(Point, Instant)>,
 }
 
 impl Workspace {
@@ -206,6 +231,148 @@ impl Workspace {
         .map_err(|e| e.to_string())?;
         self.settings.use_profile(&profile);
         Ok(())
+    }
+
+    /// True when the machine can find its origin by itself.
+    pub fn can_home(&self) -> bool {
+        let says = self.controller.firmware().and_then(|i| i.setting(22));
+        let known = self.settings.homing;
+        let known = known.or(self.profile().map(|p| p.has_homing));
+        // Without switches, homing pushes the head against the frame.
+        known.unwrap_or(true) && says != Some(0.0) && !self.settings.rotary.enabled
+    }
+
+    /// Bed in program coordinates, for a job placed as drawn.
+    fn reach(&self) -> Rect {
+        let options = self.job_options(None);
+        let zero = options.zero_on_bed();
+        let bed = self.project.bed.rect();
+        Rect::from_points(
+            options.to_machine(bed.origin(), zero),
+            options.to_machine(Point::new(bed.x1, bed.y1), zero),
+        )
+    }
+
+    /// Numbers that the machine gives for the origin of the bed.
+    fn zero(&self) -> Option<Vec2> {
+        let at = match self.controller.reference()? {
+            Reference::Corner(at) => return Some(Vec2::new(at[0], at[1])),
+            // It cannot tell, so its own zero is all there is.
+            Reference::Homed(None) => return Some(Vec2::ZERO),
+            Reference::Homed(Some(at)) => at,
+        };
+        let info = self.controller.firmware();
+        let setting = |n| info.and_then(|i| i.setting(n));
+        let reach = self.reach();
+        // The switches are at the low end of an axis when its bit of $23 is
+        // set. Without $23, large negative numbers also mean the low end.
+        let home = |axis: usize, low: f64, high: f64| {
+            let far = match setting(23) {
+                Some(mask) => (mask as u32) >> axis & 1 == 0,
+                None => at[axis] > (high - low) / 2.0,
+            };
+            at[axis] - if far { high } else { low }
+        };
+        Some(Vec2::new(
+            home(0, reach.x0, reach.x1),
+            home(1, reach.y0, reach.y1),
+        ))
+    }
+
+    /// Head in program coordinates.
+    fn head_in_program(&self) -> Option<Point> {
+        let [x, y] = self.controller.position()?;
+        Some(Point::new(x, y) - self.zero()?)
+    }
+
+    /// Place of the head on the bed, when it is known.
+    pub fn head(&self) -> Option<Point> {
+        if self.settings.rotary.enabled {
+            return None;
+        }
+        let options = self.job_options(None);
+        Some(options.to_bed(self.head_in_program()?))
+    }
+
+    /// Numbers of the machine that match the zero of a program: the head
+    /// itself, or the origin of the bed.
+    pub fn program_zero(&self, from_head: bool) -> Option<[f64; 2]> {
+        if from_head {
+            return self.controller.position();
+        }
+        self.zero().map(|v| [v.x, v.y])
+    }
+
+    /// Starts a program after checking that the head stays on the bed. Every
+    /// job must go through here.
+    pub fn start_job(&mut self, gcode: &str) -> Result<(), StartError> {
+        let program = Program::new(gcode);
+        if self.settings.rotary.enabled {
+            return Ok(self.controller.start_job(gcode)?);
+        }
+        let head = self.head_in_program();
+        let relative = program.starts_at_head();
+        let shift = match (relative, head) {
+            (true, Some(head)) => head.to_vec2(),
+            // Allowed: the start window says how much room it takes.
+            (true, None) => return Ok(self.controller.start_job(gcode)?),
+            (false, _) if self.zero().is_none() => return Err(StartError::PositionUnknown),
+            (false, _) => Vec2::ZERO,
+        };
+        if let Some(moves) = program.bounds() {
+            let (moves, bed) = (moves + shift, self.reach());
+            let over = [
+                bed.x0 - moves.x0,
+                moves.x1 - bed.x1,
+                bed.y0 - moves.y0,
+                moves.y1 - bed.y1,
+            ];
+            let over = over.into_iter().fold(0.0, f64::max);
+            if over > 0.05 {
+                return Err(StartError::LeavesBed(over));
+            }
+        }
+        match head.filter(|_| !relative) {
+            // The zero of the machine can be anywhere: say where the head is.
+            Some(p) => {
+                let text = format!("G21\nG92 X{:.3} Y{:.3}\n{gcode}\nG92.1\n", p.x, p.y);
+                Ok(self.controller.start_job(&text)?)
+            }
+            None => Ok(self.controller.start_job(gcode)?),
+        }
+    }
+
+    /// Moves the head along the bed, laser off. Stops at the sides when the
+    /// place of the head is known.
+    pub fn jog(&mut self, dx: f64, dy: f64, speed: f64) -> Result<(), StartError> {
+        let options = self.job_options(None);
+        let (sx, sy) = options.axis_signs();
+        let mut step = Vec2::new(dx, dy);
+        // The position comes a little late: start from the end of the last move.
+        let last = self.jog.filter(|(_, asked)| {
+            asked.elapsed() < Duration::from_millis(500)
+                || *self.controller.state() == ControllerState::Jogging
+        });
+        let from = self.head().map(|head| last.map_or(head, |(goal, _)| goal));
+        if let Some(from) = from {
+            let bed = self.project.bed.rect();
+            let goal = from + step;
+            let goal = Point::new(goal.x.clamp(bed.x0, bed.x1), goal.y.clamp(bed.y0, bed.y1));
+            step = goal - from;
+            if step.hypot() < 0.005 {
+                return Ok(());
+            }
+            self.jog = Some((goal, Instant::now()));
+        }
+        let (x, y) = (step.x * sx, step.y * sy * options.y_scale());
+        Ok(self.controller.jog_by(x, y, speed)?)
+    }
+
+    /// Moves the head to a place of the bed.
+    pub fn go_to(&mut self, target: Point, speed: f64) -> Result<(), StartError> {
+        let head = self.head().ok_or(StartError::PositionUnknown)?;
+        self.jog = None;
+        self.jog(target.x - head.x, target.y - head.y, speed)
     }
 
     pub fn profile(&self) -> Option<&MachineProfile> {

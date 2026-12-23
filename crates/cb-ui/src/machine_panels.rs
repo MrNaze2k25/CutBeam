@@ -162,8 +162,9 @@ pub fn frame(state: &mut State, w: &mut Workspace) {
         .min(w.settings.max_speed_mm_min);
     match frame_gcode(bounds, speed, &w.job_options(None)) {
         Ok(gcode) => {
-            let result = w.controller.start_job(&gcode);
-            report(state, result);
+            if let Err(e) = w.start_job(&gcode) {
+                state.refused(&e);
+            }
         }
         Err(e) => state.problem(&e),
     }

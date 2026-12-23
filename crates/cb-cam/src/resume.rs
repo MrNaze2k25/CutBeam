@@ -4,7 +4,7 @@
 //! everything the skipped lines had set: position, speed, power, laser mode,
 //! air and zero.
 
-use cb_core::kurbo::Point;
+use cb_core::kurbo::{Point, Rect};
 
 /// Lines a controller may have accepted without doing them yet.
 const LOOK_BACK: usize = 200;
@@ -99,6 +99,21 @@ impl Program {
     /// The program counts from the place where the head was at the start.
     pub fn starts_at_head(&self) -> bool {
         self.lines.iter().take(10).any(|l| l.starts_with("G92 "))
+    }
+
+    /// Box around every move, in program coordinates. The return to the start
+    /// is in it.
+    pub fn bounds(&self) -> Option<Rect> {
+        let mut modal = Modal::default();
+        let mut found: Option<Rect> = None;
+        for line in &self.lines {
+            modal.read(line);
+            if let (true, Some(p)) = (is_move(line), modal.position()) {
+                let here = Rect::from_points(p, p);
+                found = Some(found.map_or(here, |r| r.union_pt(p)));
+            }
+        }
+        found
     }
 
     /// Program position before a line, for the preview of the restart.

@@ -871,25 +871,12 @@ pub fn move_head_to(state: &mut State, w: &mut Workspace, target: Point) {
         );
         return state.toast(crate::state::Tone::Bad, text);
     }
-    let options = w.job_options(None);
-    let bed = w.project.bed.rect();
-    let target = Point::new(
-        target.x.clamp(bed.x0, bed.x1),
-        target.y.clamp(bed.y0, bed.y1),
-    );
-    let to = options.to_machine(target, options.zero_on_bed());
-    let result = match w.controller.position() {
-        Some([x, y]) => {
-            let speed = state
-                .settings
-                .jog_speed_mm_min
-                .min(w.settings.max_speed_mm_min);
-            w.controller.jog_by(to.x - x, to.y - y, speed)
-        }
-        None => Err(cb_controller::ControllerError::NotConnected),
-    };
-    if let Err(e) = result {
-        state.problem(&e);
+    let speed = state
+        .settings
+        .jog_speed_mm_min
+        .min(w.settings.max_speed_mm_min);
+    if let Err(e) = w.go_to(target, speed) {
+        state.refused(&e);
     }
 }
 
@@ -1321,8 +1308,7 @@ pub fn job_box(state: &State, w: &Workspace) -> Option<BedRect> {
     if options.start != StartMode::CurrentPosition || options.rotary.is_some() {
         return None;
     }
-    let [x, y] = w.controller.position()?;
-    let head = options.to_bed(Point::new(x, y));
+    let head = w.head()?;
     Some(area + (head - options.anchor.point(area)))
 }
 
@@ -1343,12 +1329,9 @@ fn draw_job_box(painter: &Painter, state: &State, w: &Workspace) {
 }
 
 fn draw_head(painter: &Painter, state: &State, w: &Workspace) {
-    // A turning object has no place on the bed.
-    let position = w.controller.position();
-    let Some([x, y]) = position.filter(|_| !w.settings.rotary.enabled) else {
+    let Some(p) = w.head() else {
         return;
     };
-    let p = w.job_options(None).to_bed(Point::new(x, y));
     let p = state.view.to_screen(p);
     let stroke = Stroke::new(1.8, theme::RED);
     painter.circle_stroke(p, 6.0, stroke);

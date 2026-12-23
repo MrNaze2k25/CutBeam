@@ -94,6 +94,16 @@ impl JobProgress {
     }
 }
 
+/// What ties the numbers of the machine to a place of the bed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reference {
+    /// The machine homed, and gives these numbers for the place of its
+    /// switches. `None` when it does not tell its position.
+    Homed(Option<[f64; 2]>),
+    /// The user put the head on the origin corner by hand.
+    Corner([f64; 2]),
+}
+
 /// Dropping the controller stops the machine and closes the port.
 #[derive(Default)]
 pub struct Controller {
@@ -106,6 +116,7 @@ pub struct Controller {
     console: VecDeque<ConsoleLine>,
     simulated: bool,
     finished_jobs: usize,
+    reference: Option<Reference>,
 }
 
 impl Controller {
@@ -130,6 +141,8 @@ impl Controller {
     pub fn connect_simulator(&mut self, simulator: crate::Simulator) {
         self.attach(Box::new(simulator), FirmwareKind::Grbl);
         self.simulated = true;
+        // The simulated head starts on the corner.
+        self.reference = Some(Reference::Corner([0.0; 2]));
     }
 
     /// Uses any other link.
@@ -155,6 +168,7 @@ impl Controller {
         self.events = None;
         self.state = ControllerState::Disconnected;
         self.simulated = false;
+        self.reference = None;
     }
 
     /// Takes the news from the thread. Call it on every frame.
@@ -175,6 +189,8 @@ impl Controller {
                 Event::Firmware(info) => self.firmware = Some(info),
                 Event::Console(line) => self.log(line),
                 Event::JobFinished => self.finished_jobs += 1,
+                Event::Homed(place) => self.reference = Some(Reference::Homed(place)),
+                Event::PositionLost => self.reference = None,
             }
         }
         if lost {
@@ -218,6 +234,22 @@ impl Controller {
     /// Head position in machine coordinates.
     pub fn position(&self) -> Option<[f64; 2]> {
         self.position
+    }
+
+    /// `None` until the machine homes or the user shows the corner. Before
+    /// that, nobody knows where the head is on the bed.
+    pub fn reference(&self) -> Option<Reference> {
+        self.reference
+    }
+
+    /// The head is on the origin corner of the bed, says the user.
+    pub fn set_corner(&mut self) -> Result<(), ControllerError> {
+        self.require(self.state == ControllerState::Idle)?;
+        self.reference = Some(match self.position {
+            Some(position) => Reference::Corner(position),
+            None => return Err(ControllerError::NotReady),
+        });
+        Ok(())
     }
 
     pub fn progress(&self) -> JobProgress {
@@ -348,6 +380,7 @@ impl Controller {
             self.state,
             ControllerState::Idle | ControllerState::Alarm(_)
         ))?;
+        self.reference = None;
         self.send(Request::Home)
     }
 

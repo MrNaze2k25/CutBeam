@@ -16,4 +16,4 @@ pub mod workspace;
 pub use http::{HttpServer, new_token};
 pub use server::{JournalEntry, McpServer, Permissions};
 pub use stdio::serve_stdio;
-pub use workspace::{JobSettings, SharedWorkspace, Workspace};
+pub use workspace::{JobSettings, SharedWorkspace, StartError, Workspace};

@@ -13,7 +13,7 @@ use crate::state::{AfterSave, State, Tone};
 use crate::theme;
 use crate::unfinished;
 use crate::widgets::{Number, call_it, form, length, number, row, strong_button, whole};
-use cb_cam::MaterialTest;
+use cb_cam::{MaterialTest, StartMode};
 use cb_controller::online::{OnlineError, fetch_catalog, search_url};
 use cb_controller::{Catalog, ControllerState, PortInfo};
 use cb_core::boxes::BoxOptions;
@@ -85,6 +85,8 @@ pub struct Dialogs {
     pub ports: Vec<PortInfo>,
     pub console_line: String,
     pub wants_csv: bool,
+    /// Asks where the head is.
+    pub locate: bool,
     /// Job computed and waiting for the user's go.
     pub ready: Option<Job>,
     pub recovery: Option<Box<cb_core::Project>>,
@@ -127,6 +129,7 @@ impl Default for Dialogs {
             ports: Vec::new(),
             console_line: String::new(),
             wants_csv: false,
+            locate: false,
             ready: None,
             recovery: None,
         }
@@ -222,6 +225,7 @@ pub fn show(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
         }
     }
     confirm_start(ctx, state, w);
+    crate::laser_panels::locate(ctx, state, w);
     unsaved(ctx, state, w);
     recovery(ctx, state, w);
 }
@@ -800,6 +804,12 @@ fn confirm_start(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
             let text = RichText::new(warning.explain(lang)).color(theme::AMBER);
             ui.add(egui::Label::new(text).wrap());
         }
+        if job.options.start == StartMode::CurrentPosition
+            && job.options.rotary.is_none()
+            && let Some(text) = room_around(&job, lang)
+        {
+            ui.add(egui::Label::new(RichText::new(text).color(theme::AMBER)).wrap());
+        }
         if job.options.rotary.is_some() {
             let text = lang.t(
                 "Mode rotatif activé : le moteur Y fait tourner l'objet.",
@@ -841,6 +851,23 @@ fn confirm_start(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
         }
         Some(false) => {}
     }
+}
+
+/// Free space that a job started from the head needs.
+fn room_around(job: &Job, lang: crate::i18n::Lang) -> Option<String> {
+    let work = job.toolpath.work_bounds()?;
+    let head = job.options.anchor.point(job.toolpath.burn_bounds()?);
+    let mm = |v: f64| v.max(0.0).ceil();
+    let (left, right) = (mm(head.x - work.x0), mm(work.x1 - head.x));
+    let (front, rear) = (mm(head.y - work.y0), mm(work.y1 - head.y));
+    Some(match lang {
+        crate::i18n::Lang::Fr => format!(
+            "Autour de la tête, il faut {left} mm libres à gauche, {right} à droite, {front} devant et {rear} derrière."
+        ),
+        crate::i18n::Lang::En => format!(
+            "Around the head, the job needs {left} mm at the left, {right} at the right, {front} in front and {rear} behind."
+        ),
+    })
 }
 
 fn unsaved(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {

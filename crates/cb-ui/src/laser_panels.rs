@@ -17,7 +17,8 @@ use crate::{canvas, unfinished};
 use cb_cam::StartMode;
 use cb_controller::ControllerState;
 use cb_core::kurbo::Point;
-use cb_mcp::Workspace;
+use cb_core::{Command, Origin};
+use cb_mcp::{StartError, Workspace};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 fn title(ui: &mut Ui, icon: Icon, text: &str) {
@@ -45,11 +46,7 @@ fn colored(ui: &mut Ui, text: &str, size: egui::Vec2, fill: Color32, enabled: bo
 
 pub fn head(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     let lang = state.lang();
-    let options = w.job_options(None);
-    let position = w
-        .controller
-        .position()
-        .map(|[x, y]| options.to_bed(Point::new(x, y)));
+    let position = w.head();
     let ready = matches!(
         w.controller.state(),
         ControllerState::Idle | ControllerState::Jogging
@@ -61,10 +58,12 @@ pub fn head(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         );
         ui.add(egui::Label::new(RichText::new(text).color(theme::AMBER)).wrap());
     }
+    lost(ui, state, w);
     let rotary = w.settings.rotary.enabled;
+    let can_home = w.can_home();
     let mut go = None;
     ui.horizontal_top(|ui| {
-        go = pad(ui, lang, ready, !rotary);
+        go = pad(ui, lang, ready, can_home);
         ui.add_space(4.0);
         ui.vertical(|ui| {
             place(ui, state, position);
@@ -82,21 +81,19 @@ pub fn head(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
             });
         });
     });
-    let (sx, sy) = options.axis_signs();
     let step = state.settings.jog_step_mm;
     let speed = state
         .settings
         .jog_speed_mm_min
         .min(w.settings.max_speed_mm_min);
     let result = match go {
-        Some((0.0, 0.0)) => w.controller.home(),
-        Some((x, y)) => {
-            let (dx, dy) = (x * step * sx, y * step * sy * options.y_scale());
-            w.controller.jog_by(dx, dy, speed)
-        }
+        Some((0.0, 0.0)) => w.controller.home().map_err(StartError::from),
+        Some((x, y)) => w.jog(x * step, y * step, speed),
         None => Ok(()),
     };
-    report(state, result);
+    if let Err(e) = result {
+        state.refused(&e);
+    }
     let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
     let target = state
         .selection_bounds(w)
@@ -388,6 +385,8 @@ pub fn job(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     if let ControllerState::Alarm(code) = &machine {
         alarm(ui, state, w, code);
     }
+    lost(ui, state, w);
+    bed_size(ui, state, w);
     ui.separator();
     unfinished::banner(ui, state);
     buttons(ui, state, w, &machine);
@@ -411,6 +410,188 @@ pub fn job(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
             state.ask(Action::ExportGcode);
         }
     });
+}
+
+/// Says when CutBeam does not know where the head is.
+fn lost(ui: &mut Ui, state: &mut State, w: &Workspace) {
+    let lang = state.lang();
+    let idle = *w.controller.state() == ControllerState::Idle;
+    if !idle || w.controller.reference().is_some() || w.settings.rotary.enabled {
+        return;
+    }
+    let text = lang.t(
+        "Place de la tête inconnue : elle peut taper au bout de la machine.",
+        "The place of the head is unknown: it may hit the end of the machine.",
+    );
+    ui.add(egui::Label::new(RichText::new(text).color(theme::AMBER)).wrap());
+    let name = lang.t("Dire où est la tête…", "Tell where the head is…");
+    let button = egui::Button::new(RichText::new(name).color(Color32::WHITE)).fill(theme::CYAN);
+    if ui.add(button).clicked() {
+        state.dialogs.locate = true;
+    }
+}
+
+/// The bed must be the real one, or the head goes too far.
+fn bed_size(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
+    let lang = state.lang();
+    if *w.controller.state() == ControllerState::Disconnected || w.controller.is_simulated() {
+        return;
+    }
+    let info = w.controller.firmware();
+    let says = |n| {
+        info.and_then(|i| i.setting(n))
+            .filter(|v| (30.0..=3000.0).contains(v))
+    };
+    let mut bed = w.project.bed.clone();
+    let (Some(x), Some(y)) = (says(130), says(131)) else {
+        return;
+    };
+    if (x - bed.width_mm).abs() <= 5.0 && (y - bed.height_mm).abs() <= 5.0 {
+        return;
+    }
+    let text = match lang {
+        Lang::Fr => format!(
+            "Plateau réglé : {:.0} × {:.0} mm. La machine annonce {x:.0} × {y:.0} mm.",
+            bed.width_mm, bed.height_mm
+        ),
+        Lang::En => format!(
+            "Bed set to {:.0} × {:.0} mm. The machine says {x:.0} × {y:.0} mm.",
+            bed.width_mm, bed.height_mm
+        ),
+    };
+    ui.add(egui::Label::new(RichText::new(text).color(theme::AMBER)).wrap());
+    let name = lang.t(
+        "Utiliser la taille de la machine",
+        "Use the size of the machine",
+    );
+    if ui.button(name).clicked() {
+        (bed.width_mm, bed.height_mm) = (x, y);
+        let machine = w.project.machine.clone();
+        state.run(w, Command::SetBed { bed, machine });
+        state.zoom_to_fit = true;
+    }
+}
+
+/// Asks where the head is, before a move that needs to know.
+pub fn locate(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
+    if !state.dialogs.locate {
+        return;
+    }
+    let lang = state.lang();
+    let idle = *w.controller.state() == ControllerState::Idle;
+    let mut done = false;
+    let modal = egui::Modal::new(egui::Id::unique("locate")).show(ctx, |ui| {
+        ui.set_width(430.0);
+        ui.heading(lang.t("Où est la tête ?", "Where is the head?"));
+        let text = lang.t(
+            "Au branchement, la machine ne sait pas où se trouve sa tête. Sans repère, elle peut taper au bout, et graver au mauvais endroit.",
+            "When it is switched on, the machine does not know where its head is. Without a mark, it may hit the end and burn in the wrong place.",
+        );
+        ui.add(egui::Label::new(text).wrap());
+        ui.separator();
+        ui.label(lang.t("1. Vérifiez la machine :", "1. Check the machine:"));
+        if let Some(id) = profile_picker(ui, w, "locate", lang.t("Choisir…", "Choose…")) {
+            choose_profile(state, w, &id);
+        }
+        let bed = &w.project.bed;
+        let (x, y) = (bed.width_mm, bed.height_mm);
+        let name = lang.t("Plateau :", "Bed:");
+        ui.label(format!("{name} {x:.0} × {y:.0} mm"));
+        ui.add_space(6.0);
+        let corner = corner_name(bed.origin, lang);
+        if w.can_home() {
+            let text = lang.t(
+                "2. Votre machine peut trouver son origine toute seule :",
+                "2. Your machine can find its origin by itself:",
+            );
+            ui.add(egui::Label::new(text).wrap());
+            let name = lang.t("Faire la prise d'origine", "Home the machine");
+            if colored(ui, name, vec2(410.0, 32.0), theme::CYAN, idle) {
+                let result = w.controller.home();
+                report(state, result);
+                done = true;
+            }
+            ui.add_space(6.0);
+            let text = match lang {
+                Lang::Fr => format!("Ou bien amenez la tête {corner}, avec les flèches :"),
+                Lang::En => format!("Or bring the head to the {corner}, with the arrows:"),
+            };
+            ui.add(egui::Label::new(text).wrap());
+        } else {
+            let text = match lang {
+                Lang::Fr => format!(
+                    "2. Cette machine n'a pas de capteurs. Amenez la tête {corner}, avec les flèches, par petits pas, sans forcer contre le bord :"
+                ),
+                Lang::En => format!(
+                    "2. This machine has no switches. Bring the head to the {corner}, with the arrows, by small steps, without pushing against the side:"
+                ),
+            };
+            ui.add(egui::Label::new(text).wrap());
+        }
+        ui.horizontal(|ui| {
+            if let Some((x, y)) = pad(ui, lang, idle_or_moving(w), false) {
+                let step = state.settings.jog_step_mm;
+                let speed = state
+                    .settings
+                    .jog_speed_mm_min
+                    .min(w.settings.max_speed_mm_min);
+                if let Err(e) = w.jog(x * step, y * step, speed) {
+                    state.problem(&e);
+                }
+            }
+            ui.vertical(|ui| distance(ui, state));
+        });
+        let name = match lang {
+            Lang::Fr => format!("C'est fait : la tête est {corner}"),
+            Lang::En => format!("Done: the head is at the {corner}"),
+        };
+        if colored(ui, &name, vec2(410.0, 34.0), theme::GREEN, idle) {
+            match w.controller.set_corner() {
+                Ok(()) => {
+                    let text = lang.t(
+                        "Repère enregistré. Vérifiez avec Cadrer avant de graver.",
+                        "Mark saved. Check with Frame before burning.",
+                    );
+                    state.toast(Tone::Good, text);
+                    done = true;
+                }
+                Err(e) => state.problem(&e),
+            }
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let from_head = w.settings.start == StartMode::CurrentPosition;
+            let name = lang.t("Graver plutôt depuis la tête", "Burn from the head instead");
+            if !from_head && ui.button(name).clicked() {
+                w.settings.start = StartMode::CurrentPosition;
+                state.show_panel = Some(Panel::Head);
+                done = true;
+            }
+            if ui.button(lang.t("Annuler", "Cancel")).clicked() {
+                done = true;
+            }
+        });
+    });
+    if done || modal.should_close() {
+        state.dialogs.locate = false;
+    }
+}
+
+fn idle_or_moving(w: &Workspace) -> bool {
+    matches!(
+        w.controller.state(),
+        ControllerState::Idle | ControllerState::Jogging
+    )
+}
+
+fn corner_name(origin: Origin, lang: Lang) -> &'static str {
+    match origin {
+        Origin::FrontLeft => lang.t("dans le coin avant gauche", "front left corner"),
+        Origin::FrontRight => lang.t("dans le coin avant droit", "front right corner"),
+        Origin::RearLeft => lang.t("dans le coin arrière gauche", "rear left corner"),
+        Origin::RearRight => lang.t("dans le coin arrière droit", "rear right corner"),
+        Origin::Center => lang.t("au centre du plateau", "center of the bed"),
+    }
 }
 
 /// Start, pause and stop, then what helps to place the job.
@@ -450,12 +631,17 @@ fn buttons(ui: &mut Ui, state: &mut State, w: &mut Workspace, machine: &Controll
         if shown.on_hover_text(hint).clicked() {
             frame(state, w);
         }
-        let can_home = ready || matches!(machine, ControllerState::Alarm(_));
-        // The rotary would turn without ever finding a switch.
-        let can_home = can_home && !w.settings.rotary.enabled;
-        if wide(ui, lang.t("Origine", "Home"), 28.0, third, can_home) {
-            let result = w.controller.home();
-            report(state, result);
+        // With a rotary, there is no corner to look for.
+        if w.can_home() || w.settings.rotary.enabled {
+            let can = ready || matches!(machine, ControllerState::Alarm(_));
+            let can = can && w.can_home();
+            if wide(ui, lang.t("Origine", "Home"), 28.0, third, can) {
+                let result = w.controller.home();
+                report(state, result);
+            }
+        } else if wide(ui, lang.t("Repère", "Zero"), 28.0, third, ready) {
+            // Without switches, the user shows the corner.
+            state.dialogs.locate = true;
         }
         let name = lang.t("Placer la tête", "Move the head");
         if wide(ui, name, 28.0, third, true) {
@@ -480,8 +666,8 @@ fn alarm(ui: &mut Ui, state: &mut State, w: &mut Workspace, code: &str) {
             report(state, result);
         }
         let home = egui::Button::new(lang.t("Prise d'origine", "Home the machine"));
-        // The rotary would turn without ever finding a switch.
-        if ui.add_enabled(!w.settings.rotary.enabled, home).clicked() {
+        // Without switches, the head would push against the frame.
+        if ui.add_enabled(w.can_home(), home).clicked() {
             let result = w.controller.home();
             report(state, result);
         }

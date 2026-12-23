@@ -7,6 +7,7 @@ use cb_controller::online::OnlineError;
 use cb_controller::{ControllerError, ControllerState};
 use cb_core::{CommandError, CutMode, DitherMode, Origin, ShapeError, TextError};
 use cb_io::IoError;
+use cb_mcp::StartError;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -166,6 +167,25 @@ impl Explain for ControllerError {
             }
             Self::EmptyJob => "Le travail est vide.".into(),
             Self::BadValue(name) => format!("Valeur invalide : {name}."),
+        }
+    }
+}
+
+impl Explain for StartError {
+    fn explain(&self, lang: Lang) -> String {
+        if lang == Lang::En {
+            return self.to_string();
+        }
+        match self {
+            Self::PositionUnknown => {
+                "CutBeam ne sait pas où est la tête. Donnez-lui sa place d'abord.".into()
+            }
+            Self::LeavesBed(mm) => format!(
+                "Départ refusé : la tête sortirait du plateau de {} mm et taperait au bout. Déplacez le dessin ou la tête.",
+                mm.ceil()
+            ),
+            Self::Cam(e) => e.explain(lang),
+            Self::Controller(e) => e.explain(lang),
         }
     }
 }

@@ -21,6 +21,10 @@ The window is the drawing. Tools are at the left, and small tabs at the right ho
 
 **Job settings** opens every setting in one window, with a short explanation and a drawing for each. Search for one by name, or choose how many you want to see: Simple, Advanced or All.
 
+### Where the head is
+
+A machine does not know where its head is when it is switched on. With limit switches, press **Home**. Without them, CutBeam asks you to bring the head to a corner of the bed with the arrows. Until then, it refuses to burn a drawing at its place, because the head could hit the frame. It also refuses a job that would leave the bed.
+
 ## What it does
 
 - Draws lines, rectangles, ellipses, polygons, stars, text and QR codes, with node editing, tabs, offsets, welding, subtraction and arrays.

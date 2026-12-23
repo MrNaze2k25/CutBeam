@@ -516,7 +516,7 @@ pub(crate) fn run(name: &str, args: Value, w: &mut Workspace) -> Answer {
         "laser_jog" => jog(&arguments(args)?, w),
         "laser_start_job" => {
             let gcode = w.gcode(arguments::<Ids>(args)?.some()).map_err(text)?;
-            w.controller.start_job(&gcode).map_err(text)?;
+            w.start_job(&gcode).map_err(text)?;
             Ok(laser_status(w))
         }
         "laser_stop" => {
@@ -943,10 +943,7 @@ fn export_gcode(a: ExportGcode, w: &Workspace) -> Answer {
 
 fn laser_status(w: &Workspace) -> Value {
     let c = &w.controller;
-    let position = c.position().map(|[x, y]| {
-        let p = w.job_options(None).to_bed(Point::new(x, y));
-        json!({"x": p.x, "y": p.y})
-    });
+    let position = w.head().map(|p| json!({"x": p.x, "y": p.y}));
     json!({
         "state": format!("{:?}", c.state()),
         "simulated": c.is_simulated(),
@@ -966,15 +963,10 @@ struct Jog {
 }
 
 fn jog(a: &Jog, w: &mut Workspace) -> Answer {
-    let options = w.job_options(None);
-    let (sx, sy) = options.axis_signs();
-    let sy = sy * options.y_scale();
     let speed = a
         .speed_mm_min
         .unwrap_or(3000.0)
         .min(w.settings.max_speed_mm_min);
-    w.controller
-        .jog_by(a.dx * sx, a.dy * sy, speed)
-        .map_err(text)?;
+    w.jog(a.dx, a.dy, speed).map_err(text)?;
     Ok(laser_status(w))
 }

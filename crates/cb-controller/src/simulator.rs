@@ -16,6 +16,10 @@ pub struct SimulatorLog {
     pub lines: Vec<String>,
     /// Distance travelled with the laser on.
     pub burnt_mm: f64,
+    /// Ends of the moves, from the real front left corner.
+    pub places: Vec<[f64; 2]>,
+    /// Moves that ran into the frame.
+    pub crashes: usize,
     pub resets: usize,
     pub holds: usize,
     /// Bytes lost because the sender did not wait. Must stay at zero.
@@ -53,7 +57,23 @@ pub struct Simulator {
     rapid: bool,
     hold: bool,
     alarm: bool,
+    home: SimulatedHome,
+    /// Front left corner of the bed, in the numbers of the machine.
+    corner: [f64; 2],
     log: Arc<Mutex<SimulatorLog>>,
+}
+
+/// Where a machine goes when asked to home, and the numbers it gives there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimulatedHome {
+    /// Front left corner, called zero.
+    Zero,
+    /// Front left corner, with negative coordinates as in stock GRBL.
+    Negative,
+    /// Rear right corner, called zero: every place of the bed is negative.
+    Far,
+    /// No switch: zero is where the head was when the power came on.
+    Missing,
 }
 
 impl Simulator {
@@ -77,6 +97,8 @@ impl Simulator {
             rapid: true,
             hold: false,
             alarm: false,
+            home: SimulatedHome::Zero,
+            corner: [0.0; 2],
             log: Arc::default(),
         };
         simulator.greet();
@@ -86,6 +108,24 @@ impl Simulator {
     pub fn with_speed(mut self, times: f64) -> Self {
         self.speed = times.max(0.01);
         self
+    }
+
+    /// A machine switched on with the head at `at`, from the front left corner.
+    pub fn with_home(mut self, home: SimulatedHome, at: [f64; 2]) -> Self {
+        self.home = home;
+        // The numbers start at zero wherever the head is.
+        self.corner = [-at[0], -at[1]];
+        self
+    }
+
+    /// Place of the head on the real bed.
+    fn check_place(&self, to: [f64; 2]) {
+        let real = |i: usize| to[i] - self.corner[i];
+        let inside = (0..2).all(|i| (-0.05..=self.bed[i] + 0.05).contains(&real(i)));
+        self.note(|l| {
+            l.places.push([real(0), real(1)]);
+            l.crashes += usize::from(!inside);
+        });
     }
 
     pub fn log(&self) -> Arc<Mutex<SimulatorLog>> {
@@ -161,7 +201,15 @@ impl Simulator {
             }
             "$$" => {
                 let settings = [
-                    (22, 1.0),
+                    (22, f64::from(u8::from(self.home != SimulatedHome::Missing))),
+                    (
+                        23,
+                        if self.home == SimulatedHome::Far {
+                            0.0
+                        } else {
+                            3.0
+                        },
+                    ),
                     (30, 1000.0),
                     (31, 0.0),
                     (32, 1.0),
@@ -182,9 +230,17 @@ impl Simulator {
                 return Ok(());
             }
             "$H" => {
+                let far = [-self.bed[0], -self.bed[1]];
+                let (corner, head) = match self.home {
+                    SimulatedHome::Zero => ([0.0; 2], [0.0; 2]),
+                    SimulatedHome::Negative => (far, far),
+                    SimulatedHome::Far => (far, [0.0; 2]),
+                    SimulatedHome::Missing => return Err(5),
+                };
                 self.alarm = false;
-                self.position = [0.0; 2];
-                self.planned = [0.0; 2];
+                self.corner = corner;
+                self.position = head;
+                self.planned = head;
                 return Ok(());
             }
             _ => {}
@@ -238,7 +294,7 @@ impl Simulator {
             return Err(22);
         }
         let inside = (0..2).all(|i| (-0.001..=self.bed[i] + 0.001).contains(&target[i]));
-        if !inside {
+        if !inside && self.home == SimulatedHome::Zero {
             return Err(15);
         }
         self.plan(target, feed, false, true);
@@ -297,6 +353,7 @@ impl Simulator {
     }
 
     fn plan(&mut self, to: [f64; 2], feed: f64, burns: bool, jog: bool) {
+        self.check_place(to);
         let from = self.planned;
         let distance = (to[0] - from[0]).hypot(to[1] - from[1]);
         self.planned = to;

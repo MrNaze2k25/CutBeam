@@ -17,11 +17,12 @@ mod worker;
 
 pub use controller::{
     ConsoleLine, Controller, ControllerError, ControllerState, Direction, JobProgress, JogAxis,
+    Reference,
 };
 pub use profiles::{
     Catalog, Confidence, Connection, FirmwareKind, MachineProfile, MaterialSetting, Operation,
     ProfileError, ProfileMatch,
 };
 pub use protocol::FirmwareInfo;
-pub use simulator::{Simulator, SimulatorLog};
+pub use simulator::{SimulatedHome, Simulator, SimulatorLog};
 pub use transport::{PortInfo, Transport, list_ports};

@@ -17,7 +17,7 @@ use crate::view::View;
 use cb_core::kurbo::{Affine, Point, Rect};
 use cb_core::shape::scale_around;
 use cb_core::{Command, LayerId, NewShape, Outcome, ShapeId, ShapeKind, TextSpec};
-use cb_mcp::{HttpServer, McpServer, SharedWorkspace, Workspace};
+use cb_mcp::{HttpServer, McpServer, SharedWorkspace, StartError, Workspace};
 use eframe::egui::Context;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -224,6 +224,15 @@ impl State {
     pub fn problem(&mut self, error: &impl Explain) {
         let text = error.explain(self.lang());
         self.toast(Tone::Bad, text);
+    }
+
+    /// The machine did not start. When the head is lost, asks where it is.
+    pub fn refused(&mut self, error: &StartError) {
+        if *error == StartError::PositionUnknown {
+            self.dialogs.locate = true;
+        } else {
+            self.problem(error);
+        }
     }
 
     /// Problems stay longer than good news.

@@ -752,6 +752,7 @@ fn an_interrupted_job_is_resumed_after_a_restart() {
             .as_ref()
             .is_some_and(|job| job.is_active())
     );
+    desk.wait(|app| app.shared.lock().controller.progress().done > 3);
     desk.harness.state().shared.lock().controller.disconnect();
     desk.steps(2);
     desk.harness.get_by_label("Oublier").click();
@@ -932,4 +933,76 @@ fn settings_are_explained() {
             desk.shot(&format!("explained-{page:?}-{layer}-{i}"));
         }
     }
+}
+
+/// A machine without switches, switched on with the head anywhere: nothing
+/// starts before the user has shown the corner.
+#[test]
+fn the_place_of_the_head_is_asked_first() {
+    use cb_controller::{FirmwareKind, SimulatedHome, Simulator};
+    let mut desk = Desk::standard("locate");
+    let simulator = Simulator::new(130.0, 130.0, 10_000.0)
+        .with_speed(30.0)
+        .with_home(SimulatedHome::Missing, [30.0, 20.0]);
+    let log = simulator.log();
+    {
+        let shared = desk.harness.state().shared.clone();
+        let mut w = shared.lock();
+        w.apply_profile("sculpfun-icube-3w").unwrap();
+        w.controller.attach(Box::new(simulator), FirmwareKind::Grbl);
+    }
+    desk.run(Command::add_image(LayerId::Cut(2), logo(), 70.0, 60.0));
+    desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    desk.shot("locate-lost");
+    let start = |desk: &mut Desk| {
+        desk.harness.get_by_label("Démarrer").click();
+        desk.wait(|app| app.state.dialogs.ready.is_some());
+        desk.harness
+            .get_all_by_label("Démarrer")
+            .last()
+            .unwrap()
+            .click();
+        desk.steps(3);
+    };
+    start(&mut desk);
+    assert!(desk.harness.state().state.dialogs.locate);
+    assert!(log.lock().unwrap().places.is_empty());
+    desk.shot("locate");
+
+    // The arrows of the window lead to the corner: 30 mm, then 20 mm.
+    for (key, times) in [("X-", 3), ("Y-", 2)] {
+        for _ in 0..times {
+            desk.harness.get_all_by_label(key).last().unwrap().click();
+            desk.steps(2);
+        }
+    }
+    let there = |app: &App| {
+        let w = app.shared.lock();
+        let p = w.controller.position().unwrap_or_default();
+        *w.controller.state() == ControllerState::Idle && p[0] < -29.9 && p[1] < -19.9
+    };
+    desk.wait(there);
+    desk.harness
+        .get_by_label("C'est fait : la tête est dans le coin avant gauche")
+        .click();
+    desk.steps(3);
+    assert!(!desk.harness.state().state.dialogs.locate);
+    let head = desk.harness.state().shared.lock().head().unwrap();
+    assert!(head.x.abs() < 0.1 && head.y.abs() < 0.1);
+    start(&mut desk);
+    assert!(
+        desk.harness
+            .state()
+            .shared
+            .lock()
+            .controller
+            .state()
+            .is_busy()
+    );
+    desk.wait(|app| {
+        let w = app.shared.lock();
+        w.head().is_some_and(|p| p.x > 45.0 && p.y > 35.0)
+    });
+    desk.shot("locate-running");
+    assert_eq!(log.lock().unwrap().crashes, 0);
 }

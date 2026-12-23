@@ -1334,6 +1334,7 @@ fn machine_page(s: &mut Sheet<'_>, state: &mut State, w: &mut Workspace) {
         state.run_live(w, Command::SetBed { bed, machine });
         state.zoom_to_fit = true;
     }
+    let profile_homes = w.profile().is_none_or(|p| p.has_homing);
     let settings = &mut w.settings;
     let look = |high: f64, suffix| Number {
         range: 1.0..=high,
@@ -1360,6 +1361,19 @@ fn machine_page(s: &mut Sheet<'_>, state: &mut State, w: &mut Workspace) {
         ),
     );
     s.value(about, &mut settings.acceleration_mm_s2, look(1e5, " mm/s²"));
+    let about = s.about(
+        Simple,
+        ("Capteurs de fin de course", "Limit switches"),
+        (
+            "Éteint : la machine ne trouve pas son origine seule, CutBeam demande où est la tête",
+            "Off: the machine cannot find its origin, CutBeam asks where the head is",
+        ),
+    );
+    let mut switches = settings.homing.unwrap_or(profile_homes);
+    s.switch(about, &mut switches);
+    if switches != settings.homing.unwrap_or(profile_homes) {
+        settings.homing = Some(switches);
+    }
     s.section("Laser", "Laser");
     let about = s.about(
         Advanced,

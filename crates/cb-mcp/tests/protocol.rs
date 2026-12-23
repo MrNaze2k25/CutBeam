@@ -17,10 +17,11 @@ struct Client {
 
 impl Client {
     fn new(permissions: Permissions) -> Self {
-        let workspace = SharedWorkspace::new(Workspace {
-            catalog: Catalog::built_in(),
-            ..Workspace::default()
-        });
+        let workspace = SharedWorkspace::new(Workspace::new(
+            cb_core::Project::default(),
+            cb_mcp::JobSettings::default(),
+            Catalog::built_in(),
+        ));
         Self {
             server: McpServer::new(workspace.clone(), permissions),
             workspace,

@@ -24,7 +24,8 @@ const SAVE_EVERY: Duration = Duration::from_secs(2);
 struct Progress {
     /// Lines the machine accepted.
     done: usize,
-    /// Machine position at the start, and the last one known.
+    /// Numbers of the machine at the zero of the program, and at the last
+    /// place known.
     start: Option<[f64; 2]>,
     head: Option<[f64; 2]>,
     seconds: f64,
@@ -71,12 +72,7 @@ impl Unfinished {
     /// The job is over: works out where.
     fn close(&mut self) {
         self.active = false;
-        let zero = if self.program.starts_at_head() {
-            self.progress.start
-        } else {
-            Some([0.0; 2])
-        };
-        let head = self.progress.head.zip(zero);
+        let head = self.progress.head.zip(self.progress.start);
         let head = head.map(|(h, z)| Point::new(h[0] - z[0], h[1] - z[1]));
         self.stopped = self.program.stopped_at(self.progress.done, head);
         self.chosen = self.stopped;
@@ -131,18 +127,19 @@ pub fn load(folder: &Folder) -> Option<Unfinished> {
 
 /// Starts a job and keeps what is needed to resume it.
 pub fn start(state: &mut State, w: &mut Workspace, gcode: String) {
-    let start = w.controller.position();
+    let program = Program::new(&gcode);
+    let start = w.program_zero(program.starts_at_head());
     let completed = w.controller.finished_jobs();
-    if let Err(e) = w.controller.start_job(&gcode) {
-        return state.problem(&e);
+    if let Err(e) = w.start_job(&gcode) {
+        return state.refused(&e);
     }
     forget(state);
     let progress = Progress {
         start,
-        head: start,
+        head: None,
         ..Progress::default()
     };
-    let mut job = Unfinished::new(Program::new(&gcode), progress);
+    let mut job = Unfinished::new(program, progress);
     job.active = true;
     job.completed = completed;
     let path = state.folder.file(PROGRAM_FILE);
@@ -246,8 +243,8 @@ pub fn window(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         )
     } else {
         lang.t(
-            "2. Si la machine a été éteinte ou heurtée, refaites la prise d'origine, ou remettez la tête au zéro.",
-            "2. If the machine was switched off or bumped, home it again, or put the head back at zero.",
+            "2. Si la machine a été éteinte ou heurtée, CutBeam vous demandera de nouveau où est la tête.",
+            "2. If the machine was switched off or bumped, CutBeam will ask again where the head is.",
         )
     };
     for step in [
