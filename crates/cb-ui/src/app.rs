@@ -6,8 +6,9 @@ use crate::jobs::Purpose;
 use crate::panels::{Panel, Viewer, default_layout};
 use crate::settings::{AppSettings, Folder};
 use crate::state::{AfterSave, State, Tone};
+use crate::steps::{self, Step};
 use crate::update::{Event, Stage};
-use crate::{bars, canvas, dialogs, making, preview, theme, unfinished};
+use crate::{bars, canvas, dialogs, making, preview, run_page, theme, tune, unfinished};
 use cb_controller::{Catalog, ControllerState};
 use cb_core::{Command, Project, ShapeKind, VariableData};
 use cb_io::{ImportKind, import_file};
@@ -326,6 +327,9 @@ impl App {
     }
 
     fn act(&mut self, ctx: &egui::Context, action: Action) {
+        if !action.works_everywhere() || matches!(action, Action::New | Action::Import) {
+            self.state.go(Step::Draw);
+        }
         match action {
             Action::New => self.guarded(AfterSave::New),
             Action::Open => self.guarded(AfterSave::Open(None)),
@@ -383,8 +387,12 @@ impl App {
         self.shared.lock().controller.update();
         self.state.dialogs.close_with_escape(ctx);
         if self.state.dialogs.capturing.is_none() {
+            let drawing = self.state.step == Step::Draw;
             for action in actions::pressed(ctx, &self.state.settings.shortcuts) {
-                self.state.ask(action);
+                // Keys must not change a drawing that is out of sight.
+                if drawing || action.works_everywhere() {
+                    self.state.ask(action);
+                }
             }
         }
         for action in std::mem::take(&mut self.state.queue) {
@@ -535,56 +543,81 @@ impl App {
         let bar = Frame::new()
             .fill(theme::PANEL)
             .inner_margin(Margin::symmetric(8, 4));
+        Side::top("steps")
+            .frame(Frame::NONE)
+            .exact_size(steps::BAR_HEIGHT)
+            .show(ui, |ui| steps::bar(ui, state, w));
         Side::top("menu")
             .frame(bar)
             .show(ui, |ui| bars::menu(ui, state));
-        Side::top("main-toolbar")
-            .frame(bar)
-            .show(ui, |ui| bars::main_toolbar(ui, state, w));
-        Side::top("numeric-toolbar")
-            .frame(bar)
-            .show(ui, |ui| bars::numeric_toolbar(ui, state, w));
-        Side::top("text-toolbar")
-            .frame(bar)
-            .show(ui, |ui| bars::text_toolbar(ui, state, w));
         Side::bottom("status")
             .frame(bar)
             .show(ui, |ui| bars::status(ui, state, w));
-        Side::bottom("palette")
-            .frame(bar)
-            .show(ui, |ui| bars::palette(ui, state, w));
-        let narrow = Frame::new()
-            .fill(theme::PANEL)
-            .inner_margin(Margin::symmetric(4, 6));
-        Side::left("tools")
-            .resizable(false)
-            .exact_size(bars::tools_width(ui.available_height()))
-            .frame(narrow)
-            .show(ui, |ui| bars::tools(ui, state));
-        if std::mem::take(&mut state.reset_panels) {
-            self.dock = default_layout();
+        match state.step {
+            Step::Draw => drawing(ui, state, w, &mut self.dock),
+            Step::Tune => tune::show(ui, state, w),
+            Step::Run => run_page::show(ui, state, w),
         }
-        let dock = &mut self.dock;
-        Side::right("panels")
-            .resizable(true)
-            .default_size(355.0)
-            .size_range(345.0..=620.0)
-            .frame(Frame::new().fill(theme::BACKGROUND))
-            .show(ui, |ui| {
-                let style = theme::dock_style(ui.style());
-                DockArea::new(dock)
-                    .style(style)
-                    .show_leaf_close_all_buttons(false)
-                    .show_leaf_collapse_buttons(false)
-                    .show_inside(ui, &mut Viewer { state, w });
-            });
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(theme::BACKGROUND))
-            .show(ui, |ui| canvas::show(ui, state, w));
+        if let Some(layer) = state.copy_layer.take()
+            && state.run(w, Command::UpdateLayer { layer }).is_some()
+        {
+            let text = state.t("Réglages copiés", "Settings copied");
+            state.toast(Tone::Good, text);
+        }
         preview::show(&ctx, state, w);
         dialogs::show(&ctx, state, w);
         toasts(&ctx, state);
     }
+}
+
+/// First step: the bed, its tools and the layers.
+fn drawing(ui: &mut egui::Ui, state: &mut State, w: &mut Workspace, dock: &mut DockState<Panel>) {
+    let bar = Frame::new()
+        .fill(theme::PANEL)
+        .inner_margin(Margin::symmetric(8, 4));
+    Side::top("toolbar")
+        .frame(bar)
+        .show(ui, |ui| bars::toolbar(ui, state, w));
+    if bars::wants_text(state, w) {
+        Side::top("text-toolbar")
+            .frame(bar)
+            .show(ui, |ui| bars::text_toolbar(ui, state, w));
+    }
+    Side::bottom("palette")
+        .frame(bar)
+        .show(ui, |ui| bars::palette(ui, state, w));
+    let narrow = Frame::new()
+        .fill(theme::PANEL)
+        .inner_margin(Margin::symmetric(4, 6));
+    Side::left("tools")
+        .resizable(false)
+        .exact_size(bars::tools_width(ui.available_height()))
+        .frame(narrow)
+        .show(ui, |ui| bars::tools(ui, state));
+    if std::mem::take(&mut state.reset_panels) {
+        *dock = default_layout();
+    }
+    Side::right("panels")
+        .resizable(true)
+        .default_size(355.0)
+        .size_range(330.0..=620.0)
+        .frame(Frame::new().fill(theme::PANEL))
+        .show(ui, |ui| {
+            Side::bottom("next-step")
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::new().inner_margin(Margin::same(8)))
+                .show(ui, |ui| steps::next(ui, state, Step::Tune));
+            let style = theme::dock_style(ui.style());
+            DockArea::new(dock)
+                .style(style)
+                .show_leaf_close_all_buttons(false)
+                .show_leaf_collapse_buttons(false)
+                .show_inside(ui, &mut Viewer { state, w });
+        });
+    egui::CentralPanel::default()
+        .frame(Frame::new().fill(theme::BACKGROUND))
+        .show(ui, |ui| canvas::show(ui, state, w));
 }
 
 fn toasts(ctx: &egui::Context, state: &mut State) {

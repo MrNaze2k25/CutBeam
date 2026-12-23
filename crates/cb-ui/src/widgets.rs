@@ -128,6 +128,14 @@ pub fn form(id: &str) -> egui::Grid {
     egui::Grid::new(id).num_columns(2).spacing(vec2(12.0, 6.0))
 }
 
+/// Large button with its text in the middle, whatever the layout around.
+pub fn large(ui: &mut Ui, enabled: bool, size: egui::Vec2, button: egui::Button<'_>) -> Response {
+    let middle = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
+    let button = button.min_size(size);
+    ui.allocate_ui_with_layout(size, middle, |ui| ui.add_enabled(enabled, button))
+        .inner
+}
+
 /// Main button of a window.
 pub fn strong_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
     let button = egui::Button::new(egui::RichText::new(text).color(Color32::WHITE).strong())

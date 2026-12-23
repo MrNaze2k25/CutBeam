@@ -4,34 +4,24 @@
 use crate::actions::{Action, Dialog};
 use crate::i18n::{dither_name, mode_name};
 use crate::icons::{Icon, IconButton};
-use crate::machine_panels;
 use crate::state::State;
+use crate::steps::Step;
 use crate::widgets::{self, Number, call_it, combo, form, length, number, row, whole};
 use cb_core::units::mm_per_min_to_mm_per_sec;
 use cb_core::{Command, CutLayer, CutMode, DitherMode, ImageData, LayerId, ShapeId, ShapeKind};
 use cb_mcp::Workspace;
 use eframe::egui::{self, TextEdit, Ui, vec2};
-use egui_dock::{DockState, NodeIndex, TabViewer};
+use egui_dock::{DockState, TabViewer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Panel {
     Layers,
     Variables,
     Pages,
-    Laser,
-    Materials,
-    Move,
-    Console,
 }
 
 pub fn default_layout() -> DockState<Panel> {
-    let mut dock = DockState::new(vec![Panel::Layers, Panel::Variables, Panel::Pages]);
-    dock.main_surface_mut().split_below(
-        NodeIndex::root(),
-        0.52,
-        vec![Panel::Laser, Panel::Materials, Panel::Move, Panel::Console],
-    );
-    dock
+    DockState::new(vec![Panel::Layers, Panel::Variables, Panel::Pages])
 }
 
 pub struct Viewer<'a> {
@@ -48,13 +38,9 @@ impl TabViewer for Viewer<'_> {
 
     fn title(&mut self, tab: &mut Panel) -> egui::WidgetText {
         let (fr, en) = match tab {
-            Panel::Layers => ("Coupes/Calques", "Cuts/Layers"),
+            Panel::Layers => ("Calques", "Layers"),
             Panel::Variables => ("Texte variable", "Variable text"),
             Panel::Pages => ("Pages", "Pages"),
-            Panel::Laser => ("Laser", "Laser"),
-            Panel::Materials => ("Matériaux", "Materials"),
-            Panel::Move => ("Déplacer", "Move"),
-            Panel::Console => ("Console", "Console"),
         };
         self.state.lang().t(fr, en).into()
     }
@@ -65,10 +51,6 @@ impl TabViewer for Viewer<'_> {
             Panel::Layers => layers(ui, state, w),
             Panel::Variables => variables(ui, state, w),
             Panel::Pages => pages(ui, state, w),
-            Panel::Laser => machine_panels::laser(ui, state, w),
-            Panel::Materials => machine_panels::materials(ui, state, w),
-            Panel::Move => machine_panels::moves(ui, state, w),
-            Panel::Console => machine_panels::console(ui, state, w),
         }
     }
 
@@ -76,9 +58,8 @@ impl TabViewer for Viewer<'_> {
         false
     }
 
-    fn scroll_bars(&self, tab: &Panel) -> [bool; 2] {
-        // The console scrolls by itself, to stay on the last line.
-        [false, *tab != Panel::Console]
+    fn scroll_bars(&self, _tab: &Panel) -> [bool; 2] {
+        [false, true]
     }
 }
 
@@ -249,54 +230,28 @@ fn layer_editor(ui: &mut Ui, state: &mut State, w: &mut Workspace, mut layer: Cu
         row(ui, "Passes", |ui| {
             whole(ui, &mut layer.passes, 1..=100, "Passes");
         });
-        if layer.mode == CutMode::Line {
-            let name = lang.t("Trait (kerf)", "Kerf");
-            row(ui, name, |ui| {
-                length(ui, unit, &mut layer.kerf_mm, 0.0..=5.0, name);
-            });
-            let name = lang.t("Attaches", "Tabs");
-            row(ui, name, |ui| {
-                length(ui, unit, &mut layer.tab_width_mm, 0.0..=50.0, name);
-            });
-        } else {
+        if layer.mode != CutMode::Line {
             let name = lang.t("Intervalle", "Interval");
             row(ui, name, |ui| {
                 length(ui, unit, &mut layer.interval_mm, 0.01..=50.0, name);
                 ui.weak(format!("{:.0} dpi", 25.4 / layer.interval_mm));
             });
         }
-        if matches!(layer.mode, CutMode::Fill | CutMode::Image) {
-            row(ui, "Angle", |ui| {
-                let look = Number {
-                    range: -360.0..=360.0,
-                    speed: 1.0,
-                    decimals: 1,
-                    suffix: "°",
-                };
-                number(ui, &mut layer.fill_angle_deg, look, "Angle");
-            });
-            let name = lang.t("Dépassement", "Overscan");
-            row(ui, name, |ui| {
-                length(ui, unit, &mut layer.overscan_mm, 0.0..=50.0, name);
-            });
-        }
+        let name = lang.t("Assistance d'air", "Air assist");
+        row(ui, name, |ui| {
+            crate::tune::switch(ui, &mut layer.air_assist, name)
+        });
     });
     if !layer.is_guide_layer() {
-        ui.horizontal_wrapped(|ui| {
-            if matches!(layer.mode, CutMode::Fill | CutMode::Image) {
-                ui.checkbox(
-                    &mut layer.bidirectional,
-                    lang.t("Aller-retour", "Both ways"),
-                );
-                if layer.mode == CutMode::Fill {
-                    ui.checkbox(&mut layer.cross_hatch, lang.t("Croisé", "Crossed"));
-                }
-            }
-            ui.checkbox(
-                &mut layer.air_assist,
-                lang.t("Assistance d'air", "Air assist"),
-            );
-        });
+        let name = lang.t(
+            "Tous les réglages de ce calque",
+            "All the settings of this layer",
+        );
+        let size = vec2(ui.available_width(), 28.0);
+        if widgets::large(ui, true, size, egui::Button::new(name)).clicked() {
+            state.tune.page = crate::tune::Page::Layer;
+            state.ask(Action::Go(Step::Tune));
+        }
     }
     if layer != before {
         state.run_live(w, Command::UpdateLayer { layer });

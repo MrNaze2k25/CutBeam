@@ -182,8 +182,8 @@ pub fn follow(state: &mut State, w: &Workspace) {
         return forget(state);
     }
     let text = state.t(
-        "Travail interrompu. Vous pouvez le reprendre dans l'onglet Laser.",
-        "The job was interrupted. You can resume it in the Laser tab.",
+        "Travail interrompu. Vous pouvez le reprendre à l'étape Lancer.",
+        "The job was interrupted. You can resume it in the Run step.",
     );
     state.toast(Tone::Bad, text);
 }

@@ -75,6 +75,11 @@ pub enum Icon {
     Plus,
     Wizard,
     Star,
+    Pencil,
+    Wrench,
+    Picture,
+    Box,
+    Nest,
 }
 
 struct Pen<'a> {
@@ -576,6 +581,62 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32, accent: 
         Icon::Plus => {
             p.path_with(&[(12.0, 5.0), (12.0, 19.0)], hot);
             p.path_with(&[(5.0, 12.0), (19.0, 12.0)], hot);
+        }
+        Icon::Pencil => {
+            p.closed(
+                &[
+                    (4.0, 20.0),
+                    (5.0, 15.0),
+                    (16.0, 4.0),
+                    (20.0, 8.0),
+                    (9.0, 19.0),
+                ],
+                ink,
+            );
+            p.path_with(&[(13.0, 7.0), (17.0, 11.0)], hot);
+        }
+        Icon::Wrench => {
+            p.circle(12.0, 12.0, 7.0);
+            p.circle_with(12.0, 12.0, 2.5, hot);
+            for i in 0..8 {
+                let a = (i as f32 * 45.0).to_radians();
+                let at = |r: f32| (12.0 + r * a.cos(), 12.0 + r * a.sin());
+                p.path(&[at(7.0), at(10.5)]);
+            }
+        }
+        Icon::Picture => {
+            p.rect(3.0, 5.0, 18.0, 14.0);
+            p.path_with(
+                &[
+                    (5.0, 16.0),
+                    (10.0, 11.0),
+                    (13.0, 14.0),
+                    (16.0, 11.0),
+                    (19.0, 14.0),
+                ],
+                hot,
+            );
+        }
+        Icon::Box => {
+            p.closed(
+                &[
+                    (12.0, 3.0),
+                    (20.0, 7.5),
+                    (20.0, 16.5),
+                    (12.0, 21.0),
+                    (4.0, 16.5),
+                    (4.0, 7.5),
+                ],
+                ink,
+            );
+            p.path_with(&[(4.0, 7.5), (12.0, 12.0), (20.0, 7.5)], hot);
+            p.path_with(&[(12.0, 12.0), (12.0, 21.0)], hot);
+        }
+        Icon::Nest => {
+            p.rect(3.0, 3.0, 9.0, 11.0);
+            p.rect_with(15.0, 3.0, 6.0, 6.0, hot);
+            p.rect_with(3.0, 17.0, 9.0, 4.0, hot);
+            p.rect(15.0, 12.0, 6.0, 9.0);
         }
         Icon::Star => {
             let points: Vec<(f32, f32)> = (0..10)

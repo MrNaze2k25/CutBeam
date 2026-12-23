@@ -2,6 +2,7 @@
 
 use crate::i18n::Lang;
 use crate::icons::Icon;
+use crate::steps::Step;
 use cb_core::{AlignMode, Axis, BooleanOp, StackOrder};
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers};
 use std::collections::BTreeMap;
@@ -81,6 +82,8 @@ pub enum Action {
     ResetPanels,
     Fullscreen,
     Language(Lang),
+    /// Show another step of the job.
+    Go(Step),
     /// Look for a new version, or install the one that was found.
     Update,
 }
@@ -112,7 +115,10 @@ const fn info(
 
 impl Action {
     /// Actions that can have a shortcut, in the order of the settings page.
-    pub const ALL: [Action; 69] = [
+    pub const ALL: [Action; 72] = [
+        Self::Go(Step::Draw),
+        Self::Go(Step::Tune),
+        Self::Go(Step::Run),
         Self::New,
         Self::Open,
         Self::Save,
@@ -482,13 +488,25 @@ impl Action {
                     "Alt+C",
                 ),
                 Dialog::QrCode => info("qr_code", "Code QR…", "QR code…", Some(I::QrCode), "Alt+Q"),
-                Dialog::Trace => info("trace", "Image en tracé…", "Picture to outline…", None, ""),
-                Dialog::BoxMaker => info("box_maker", "Créer une boîte…", "Make a box…", None, ""),
+                Dialog::Trace => info(
+                    "trace",
+                    "Image en tracé…",
+                    "Picture to outline…",
+                    Some(I::Picture),
+                    "",
+                ),
+                Dialog::BoxMaker => info(
+                    "box_maker",
+                    "Créer une boîte…",
+                    "Make a box…",
+                    Some(I::Box),
+                    "",
+                ),
                 Dialog::Nest => info(
                     "nest",
                     "Placement automatique…",
                     "Automatic nesting…",
-                    None,
+                    Some(I::Nest),
                     "",
                 ),
                 Dialog::Rotary => info("rotary", "Mode rotatif…", "Rotary mode…", None, ""),
@@ -534,6 +552,21 @@ impl Action {
                 "",
             ),
             Self::Fullscreen => info("fullscreen", "Plein écran", "Full screen", None, "F11"),
+            Self::Go(Step::Draw) => info(
+                "step_draw",
+                "1. Dessiner",
+                "1. Draw",
+                Some(I::Pencil),
+                "Ctrl+1",
+            ),
+            Self::Go(Step::Tune) => info(
+                "step_tune",
+                "2. Régler",
+                "2. Set up",
+                Some(I::Settings),
+                "Ctrl+2",
+            ),
+            Self::Go(Step::Run) => info("step_run", "3. Lancer", "3. Run", Some(I::Play), "Ctrl+3"),
             Self::Update => info(
                 "update",
                 "Rechercher une mise à jour",
@@ -544,6 +577,46 @@ impl Action {
             Self::Language(Lang::Fr) => info("french", "Français", "Français", None, ""),
             Self::Language(Lang::En) => info("english", "English", "English", None, ""),
         }
+    }
+
+    /// False for what only makes sense in front of the drawing.
+    pub fn works_everywhere(self) -> bool {
+        matches!(
+            self,
+            Self::New
+                | Self::Open
+                | Self::Save
+                | Self::SaveAs
+                | Self::Import
+                | Self::ExportSvg
+                | Self::ExportDxf
+                | Self::ExportGcode
+                | Self::Quit
+                | Self::Undo
+                | Self::Redo
+                | Self::ZoomIn
+                | Self::ZoomOut
+                | Self::ZoomPage
+                | Self::ToggleMcp
+                | Self::ResetPanels
+                | Self::Fullscreen
+                | Self::Language(_)
+                | Self::Update
+                | Self::Go(_)
+                | Self::Tool(Tool::MoveLaser)
+                | Self::Show(
+                    Dialog::Settings
+                        | Dialog::Preview
+                        | Dialog::MachineAssistant
+                        | Dialog::MaterialTest
+                        | Dialog::Rotary
+                        | Dialog::Resume
+                        | Dialog::Bug
+                        | Dialog::Idea
+                        | Dialog::Review
+                        | Dialog::About
+                )
+        )
     }
 
     pub fn label(self, lang: Lang) -> &'static str {

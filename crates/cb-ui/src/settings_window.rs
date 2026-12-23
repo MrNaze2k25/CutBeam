@@ -2,15 +2,12 @@
 
 use crate::actions::{Action, parse_shortcut, shortcut_of, shortcut_text};
 use crate::dialogs::SettingsTab;
-use crate::i18n::{Lang, dither_name, origin_name};
-use crate::machine_panels::{choose_profile, confidence_note, profile_picker};
+use crate::i18n::{Lang, dither_name};
 use crate::settings::{McpTransport, Unit};
 use crate::state::{State, Tone};
 use crate::theme;
 use crate::widgets::{Number, call_it, combo, form, length, number, row, whole};
-use cb_cam::PowerMode;
-use cb_controller::FirmwareKind;
-use cb_core::{Command, DitherMode, Origin};
+use cb_core::{Command, DitherMode};
 use cb_mcp::Workspace;
 use eframe::egui::{self, Key, RichText, ScrollArea, Slider, TextEdit, Ui, vec2};
 use serde_json::json;
@@ -34,11 +31,6 @@ pub fn show(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                 ),
                 (SettingsTab::Files, "Import et export", "Import and export"),
                 (
-                    SettingsTab::Machine,
-                    "Machine et profils",
-                    "Machine and profiles",
-                ),
-                (
                     SettingsTab::Shortcuts,
                     "Raccourcis clavier",
                     "Keyboard shortcuts",
@@ -61,7 +53,6 @@ pub fn show(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                 SettingsTab::General => general(ui, state),
                 SettingsTab::Canvas => canvas(ui, state),
                 SettingsTab::Files => files(ui, state, w),
-                SettingsTab::Machine => machine(ui, state, w),
                 SettingsTab::Shortcuts => shortcuts(ui, state),
                 SettingsTab::Mcp => mcp(ui, state),
             });
@@ -214,148 +205,8 @@ fn files(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     );
 }
 
-fn machine(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
-    let lang = state.lang();
-    if let Some(id) = profile_picker(ui, w, "settings", lang.t("Choisir…", "Choose…")) {
-        choose_profile(state, w, &id);
-    }
-    confidence_note(ui, state, w);
-    ui.separator();
-    let unit = state.unit();
-    let mut bed = w.project.bed.clone();
-    form("machine").show(ui, |ui| {
-        row(ui, lang.t("Plateau", "Bed"), |ui| {
-            let (x, y) = (lang.t("Largeur", "Width"), lang.t("Profondeur", "Depth"));
-            length(ui, unit, &mut bed.width_mm, 1.0..=20_000.0, x);
-            ui.label("×");
-            length(ui, unit, &mut bed.height_mm, 1.0..=20_000.0, y);
-            ui.label(unit.name());
-        });
-        row(ui, lang.t("Origine machine", "Machine origin"), |ui| {
-            combo(
-                ui,
-                "origin",
-                lang.t("Origine machine", "Machine origin"),
-                130.0,
-                origin_name(bed.origin, lang),
-                |ui| {
-                    for origin in Origin::ALL {
-                        ui.selectable_value(&mut bed.origin, origin, origin_name(origin, lang));
-                    }
-                },
-            );
-        });
-        controller_rows(ui, lang, w);
-        overscan_row(ui, state, w);
-    });
-    if bed != w.project.bed {
-        let machine = w.project.machine.clone();
-        state.run_live(w, Command::SetBed { bed, machine });
-        state.zoom_to_fit = true;
-    }
-    if let Some(info) = w.controller.firmware().cloned() {
-        read_settings(ui, state, w, &info);
-    }
-    ui.separator();
-    let name = lang.t("Liste de machines en ligne", "Online machine list");
-    ui.label(name);
-    let field = TextEdit::singleline(&mut state.settings.catalog_url)
-        .hint_text("https://…/machines_presets.json")
-        .desired_width(420.0);
-    call_it(&ui.add(field), name);
-    crate::dialogs::web(ui, state, w);
-}
-
-fn controller_rows(ui: &mut Ui, lang: Lang, w: &mut Workspace) {
-    let s = &mut w.settings;
-    row(ui, "Firmware", |ui| {
-        combo(
-            ui,
-            "firmware",
-            "Firmware",
-            130.0,
-            s.firmware.label(),
-            |ui| {
-                for kind in FirmwareKind::ALL {
-                    ui.selectable_value(&mut s.firmware, kind, kind.label());
-                }
-            },
-        );
-    });
-    row(ui, lang.t("Vitesse du port", "Baud rate"), |ui| {
-        combo(
-            ui,
-            "baud",
-            lang.t("Vitesse du port", "Baud rate"),
-            130.0,
-            s.baud_rate.to_string(),
-            |ui| {
-                for rate in [9600, 57_600, 115_200, 230_400, 250_000, 921_600] {
-                    ui.selectable_value(&mut s.baud_rate, rate, rate.to_string());
-                }
-            },
-        );
-    });
-    let look = |high: f64, suffix| Number {
-        range: 1.0..=high,
-        speed: 10.0,
-        decimals: 0,
-        suffix,
-    };
-    let name = lang.t("S à pleine puissance", "S at full power");
-    row(ui, name, |ui| {
-        number(ui, &mut s.s_max, look(1e6, ""), name);
-        ui.weak("$30");
-    });
-    row(ui, lang.t("Puissance", "Power"), |ui| {
-        let dynamic = lang.t("M4, suit la vitesse", "M4, follows the speed");
-        let constant = lang.t("M3, constante", "M3, constant");
-        ui.selectable_value(&mut s.power_mode, PowerMode::Dynamic, dynamic);
-        ui.selectable_value(&mut s.power_mode, PowerMode::Constant, constant);
-    });
-    let name = lang.t("Vitesse maximale", "Top speed");
-    row(ui, name, |ui| {
-        number(ui, &mut s.max_speed_mm_min, look(1e6, " mm/min"), name);
-        ui.weak("$110");
-    });
-    let name = lang.t("Accélération", "Acceleration");
-    row(ui, name, |ui| {
-        number(ui, &mut s.acceleration_mm_s2, look(1e5, " mm/s²"), name);
-        ui.weak("$120");
-    });
-}
-
-/// Run-up length, set on every layer at once.
-fn overscan_row(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
-    let lang = state.lang();
-    let unit = state.unit();
-    let Some(layer) = w.project.layer(state.layer) else {
-        return;
-    };
-    let mut overscan = layer.overscan_mm;
-    let name = lang.t("Dépassement", "Overscan");
-    let changed = row(ui, name, |ui| {
-        let changed = length(ui, unit, &mut overscan, 0.0..=50.0, name);
-        ui.weak(lang.t("pour tous les calques", "for every layer"));
-        changed
-    });
-    if !changed {
-        return;
-    }
-    let layers = w.project.layers.iter().cloned();
-    let commands = layers
-        .map(|l| Command::UpdateLayer {
-            layer: cb_core::CutLayer {
-                overscan_mm: overscan,
-                ..l
-            },
-        })
-        .collect();
-    state.run_live(w, Command::Batch { commands });
-}
-
 /// Copies the values read on the connected machine.
-fn read_settings(
+pub fn read_settings(
     ui: &mut Ui,
     state: &mut State,
     w: &mut Workspace,

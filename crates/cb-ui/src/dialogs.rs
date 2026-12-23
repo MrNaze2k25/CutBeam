@@ -29,7 +29,6 @@ pub enum SettingsTab {
     General,
     Canvas,
     Files,
-    Machine,
     Shortcuts,
     Mcp,
 }
@@ -84,7 +83,6 @@ pub struct Dialogs {
     pub assistant: Assistant,
     pub feedback: Draft,
     pub ports: Vec<PortInfo>,
-    pub material_name: String,
     pub console_line: String,
     pub wants_csv: bool,
     /// Job computed and waiting for the user's go.
@@ -127,7 +125,6 @@ impl Default for Dialogs {
             assistant: Assistant::default(),
             feedback: Draft::default(),
             ports: Vec::new(),
-            material_name: String::new(),
             console_line: String::new(),
             wants_csv: false,
             ready: None,
@@ -240,7 +237,6 @@ fn content(ui: &mut Ui, dialog: Dialog, state: &mut State, w: &mut Workspace) {
         Dialog::Trace => making::trace_window(ui, state, w),
         Dialog::BoxMaker => making::box_window(ui, state, w),
         Dialog::Nest => making::nest_window(ui, state, w),
-        Dialog::Rotary => making::rotary_window(ui, state, w),
         Dialog::Resume => unfinished::window(ui, state, w),
         Dialog::TextEditor => text_editor(ui, state, w),
         Dialog::Bug | Dialog::Idea | Dialog::Review => {
@@ -248,7 +244,7 @@ fn content(ui: &mut Ui, dialog: Dialog, state: &mut State, w: &mut Workspace) {
             feedback::show(ui, state, w);
         }
         Dialog::About => about(ui, state),
-        Dialog::Preview => {}
+        Dialog::Preview | Dialog::Rotary => {}
     }
 }
 
@@ -649,10 +645,10 @@ fn assistant(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     let count = w.profile().map_or(0, |p| p.materials.len());
     ui.label(match lang {
         crate::i18n::Lang::Fr => {
-            format!("{count} réglages de départ, dans l'onglet Matériaux.")
+            format!("{count} réglages de départ, dans les préréglages.")
         }
         crate::i18n::Lang::En => {
-            format!("{count} starting settings, in the Materials tab.")
+            format!("{count} starting settings, in the presets.")
         }
     });
     web(ui, state, w);
@@ -727,8 +723,8 @@ pub fn web(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     });
     if !set {
         let text = lang.t(
-            "Indiquez d'abord l'adresse d'une liste dans Réglages > Machine.",
-            "First set the address of a list in Settings > Machine.",
+            "Indiquez d'abord l'adresse d'une liste dans Régler > Machine, niveau Tout.",
+            "First set the address of a list in Set up > Machine, level All.",
         );
         ui.weak(text);
     }

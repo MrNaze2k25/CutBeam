@@ -6,10 +6,12 @@
 
 pub mod actions;
 pub mod app;
+mod art;
 mod bars;
 mod canvas;
 mod clock;
 pub mod dialogs;
+pub mod estimate;
 mod feedback;
 pub mod i18n;
 mod icons;
@@ -19,11 +21,14 @@ pub mod making;
 mod nodes;
 mod panels;
 mod preview;
+mod run_page;
 mod scene;
 pub mod settings;
 mod settings_window;
 pub mod state;
+pub mod steps;
 mod theme;
+pub mod tune;
 pub mod unfinished;
 pub mod update;
 mod view;

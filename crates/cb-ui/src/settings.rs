@@ -114,6 +114,8 @@ pub struct AppSettings {
 
     /// Material settings saved by the user.
     pub materials: Vec<cb_controller::MaterialSetting>,
+    /// Whole layers saved by the user, by name.
+    pub presets: Vec<cb_core::CutLayer>,
 
     pub shortcuts: CustomShortcuts,
     pub mcp: McpSettings,
@@ -146,6 +148,7 @@ impl Default for AppSettings {
             jog_speed_mm_min: 3000.0,
             catalog_url: String::new(),
             materials: Vec::new(),
+            presets: Vec::new(),
             shortcuts: CustomShortcuts::new(),
             mcp: McpSettings::default(),
             repository_url: REPOSITORY.to_owned(),
@@ -211,6 +214,7 @@ impl AppSettings {
             base.job.acceleration_mm_s2,
         );
         self.max_fps = self.max_fps.clamp(10, 240);
+        self.presets.retain(|p| p.validate().is_ok());
         if self.repository_url.trim().is_empty() {
             // Settings written before the project had a page.
             self.repository_url = REPOSITORY.to_owned();

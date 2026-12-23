@@ -10,6 +10,14 @@ This is an early version. The test suite runs whole jobs on a simulated controll
 
 A laser can blind you and start a fire. Wear goggles made for the wavelength of your laser, keep the room ventilated and an extinguisher within reach, and stay next to the machine until it stops. Never laser PVC or vinyl: they give off chlorine.
 
+## How it works
+
+The window has three steps, at the top:
+
+1. **Draw**: the drawing, its tools and its layers.
+2. **Set up**: every setting of the job, with a short explanation of each. Search for one by name, or choose how many you want to see: Simple, Advanced or All.
+3. **Run**: the arrows that move the head, the place where the job starts, and the Start, Pause and Stop buttons.
+
 ## What it does
 
 - Draws lines, rectangles, ellipses, polygons, stars, text and QR codes, with node editing, tabs, offsets, welding, subtraction and arrays.
@@ -19,6 +27,7 @@ A laser can blind you and start a fire. Wear goggles made for the wavelength of 
 - Makes finger-jointed boxes from their sizes and the thickness of the sheet.
 - Packs parts on the bed to save material, with small parts inside the holes of others.
 - Follows outlines, fills areas in sweeps or rings, and engraves photos with five kinds of dithering. Kerf compensation keeps parts at their drawn size.
+- Has settings for clean cuts: lead-in, overcut, pierce time, dashes, a lower head at each pass, and your own G-code before and after the job.
 - Plays the job in a preview, with the estimated time.
 - Talks to GRBL, grblHAL, FluidNC and Marlin controllers over USB serial, and includes a simulator so you can try everything without a machine.
 - Engraves round objects with a rotary attachment, chuck or rollers, plugged in place of the Y motor.

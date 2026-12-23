@@ -7,11 +7,7 @@ use crate::i18n::{Explain, Lang};
 use crate::jobs::Background;
 use crate::state::{State, Tone};
 use crate::theme;
-use crate::widgets::{
-    Number, call_it, combo, form, layer_combo, length, number, row, strong_button,
-};
-use cb_cam::RotaryKind;
-use cb_controller::ControllerState;
+use crate::widgets::{Number, call_it, form, layer_combo, length, number, row, strong_button};
 use cb_core::boxes::{BoxError, BoxOptions, Side, lay_out, panels};
 use cb_core::geom::flatten;
 use cb_core::kurbo::{Affine, BezPath, Rect, Shape as _};
@@ -465,70 +461,4 @@ pub fn receive_nesting(state: &mut State, w: &mut Workspace) {
         ),
     };
     state.toast(tone, text);
-}
-
-pub fn rotary_window(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
-    let lang = state.lang();
-    let unit = state.unit();
-    let r = &mut w.settings.rotary;
-    let label = lang.t(
-        "Rotatif branché à la place de Y",
-        "Rotary plugged in place of Y",
-    );
-    ui.checkbox(&mut r.enabled, label);
-    let kind_name = |kind| match kind {
-        RotaryKind::Chuck => lang.t("Mandrin", "Chuck"),
-        RotaryKind::Rollers => lang.t("Rouleaux", "Rollers"),
-    };
-    form("rotary").show(ui, |ui| {
-        row(ui, "Type", |ui| {
-            combo(ui, "rotary-kind", "Type", 120.0, kind_name(r.kind), |ui| {
-                for kind in [RotaryKind::Chuck, RotaryKind::Rollers] {
-                    ui.selectable_value(&mut r.kind, kind, kind_name(kind));
-                }
-            });
-        });
-        let field = |ui: &mut Ui, name: &str, value: &mut f64| {
-            row(ui, name, |ui| {
-                length(ui, unit, value, 0.5..=10_000.0, name);
-                ui.weak(unit.name());
-            });
-        };
-        let name = lang.t("Diamètre de l'objet", "Object diameter");
-        field(ui, name, &mut r.object_diameter_mm);
-        if r.kind == RotaryKind::Rollers {
-            let name = lang.t("Diamètre des rouleaux", "Roller diameter");
-            field(ui, name, &mut r.roller_diameter_mm);
-        }
-        let name = match r.kind {
-            RotaryKind::Chuck => lang.t("Y pour un tour de mandrin", "Y for one chuck turn"),
-            RotaryKind::Rollers => lang.t("Y pour un tour de rouleau", "Y for one roller turn"),
-        };
-        field(ui, name, &mut r.travel_per_turn_mm);
-    });
-    ui.checkbox(&mut r.reversed, lang.t("Sens inverse", "Other direction"));
-    let text = lang.t(
-        "Hauteur de dessin pour un tour d'objet :",
-        "Drawing height for one turn of the object:",
-    );
-    let around = unit.show(r.circumference_mm());
-    let digits = unit.decimals();
-    ui.label(format!("{text} {around:.digits$} {}", unit.name()));
-    let turn = r.travel_per_turn_mm * if r.reversed { -1.0 } else { 1.0 };
-    let speed = state
-        .settings
-        .jog_speed_mm_min
-        .min(w.settings.max_speed_mm_min);
-    let idle = w.settings.rotary.enabled && *w.controller.state() == ControllerState::Idle;
-    let button = egui::Button::new(lang.t("Tester un tour", "Test one turn"));
-    if ui.add_enabled(idle, button).clicked()
-        && let Err(e) = w.controller.jog_by(0.0, turn, speed)
-    {
-        state.problem(&e);
-    }
-    let text = lang.t(
-        "Faites une marque, puis testez : le mandrin ou le rouleau doit faire un tour exact. Sinon, corrigez la valeur Y. Le travail part de la position de la tête, et la prise d'origine est bloquée.",
-        "Make a mark, then test: the chuck or roller must turn exactly once. If not, change the Y value. Jobs start from the head position, and homing is blocked.",
-    );
-    note(ui, text);
 }

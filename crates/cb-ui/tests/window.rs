@@ -9,6 +9,8 @@ use cb_ui::actions::{Action, Dialog, Tool};
 use cb_ui::dialogs::SettingsTab;
 use cb_ui::i18n::Lang;
 use cb_ui::settings::AppSettings;
+use cb_ui::steps::Step;
+use cb_ui::tune::{Level, Page};
 use cb_ui::update::{Release, Stage, Version};
 use cb_ui::{App, Folder};
 use eframe::egui::{Key, Modifiers, PointerButton, Pos2, Vec2, vec2};
@@ -170,6 +172,22 @@ impl Desk {
             .unwrap();
     }
 
+    /// Clicks a switch, whose name is also written beside it.
+    fn toggle(&mut self, name: &str) {
+        use eframe::egui::accesskit::Role;
+        self.harness
+            .get_by_role_and_label(Role::CheckBox, name)
+            .click();
+        self.steps(3);
+    }
+
+    /// Goes to the last step and connects the simulated machine.
+    fn connect(&mut self) {
+        self.ask(Action::Go(Step::Run));
+        self.harness.get_by_label("Simuler").click();
+        self.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    }
+
     /// A drawing that uses every kind of shape and layer.
     fn sample(&mut self) {
         let text = |text: &str| {
@@ -240,7 +258,6 @@ fn every_screen_draws() {
             Dialog::QrCode,
             Dialog::BoxMaker,
             Dialog::Nest,
-            Dialog::Rotary,
             Dialog::MaterialTest,
             Dialog::MachineAssistant,
             Dialog::Bug,
@@ -261,7 +278,6 @@ fn every_screen_draws() {
             SettingsTab::General,
             SettingsTab::Canvas,
             SettingsTab::Files,
-            SettingsTab::Machine,
             SettingsTab::Shortcuts,
             SettingsTab::Mcp,
         ] {
@@ -271,6 +287,26 @@ fn every_screen_draws() {
             desk.harness.key_press(Key::Escape);
             desk.steps(2);
         }
+        desk.ask(Action::Go(Step::Tune));
+        desk.wait(|app| app.state.estimates.summary().is_some());
+        for page in Page::ALL {
+            desk.harness.state_mut().state.tune.page = page;
+            desk.steps(3);
+            desk.shot(&format!("{name}-tune-{page:?}"));
+        }
+        // Each kind of layer, with everything shown.
+        desk.harness.state_mut().state.tune.page = Page::Layer;
+        desk.harness.state_mut().state.tune.level = Level::All;
+        for layer in [0, 1, 2] {
+            desk.harness.state_mut().state.layer = LayerId::Cut(layer);
+            desk.steps(3);
+            desk.shot(&format!("{name}-tune-all-{layer}"));
+        }
+        desk.ask(Action::Go(Step::Run));
+        desk.shot(&format!("{name}-run"));
+        desk.ask(Action::Go(Step::Draw));
+        desk.ask(Action::Tool(Tool::Text));
+        desk.shot(&format!("{name}-text"));
         desk.ask(Action::Show(Dialog::Preview));
         desk.wait(|app| !app.state.job_is_busy());
         desk.shot(&format!("{name}-preview"));
@@ -290,10 +326,6 @@ fn panels_open_from_their_tabs() {
     for (tab, inside) in [
         ("Texte variable", "Pièce suivante"),
         ("Pages", "Ajouter une page"),
-        ("Matériaux", "Garder ce calque"),
-        ("Déplacer", "Éteindre"),
-        ("Console", "Envoyer"),
-        ("Laser", "Cadrer"),
     ] {
         desk.harness.get_all_by_label(tab).next().unwrap().click();
         desk.steps(3);
@@ -421,8 +453,7 @@ fn a_job_runs_on_the_simulated_machine() {
         4.0,
         4.0,
     )));
-    desk.harness.get_by_label("Simuler").click();
-    desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    desk.connect();
     desk.harness.get_by_label("Démarrer").click();
     desk.wait(|app| app.state.dialogs.ready.is_some());
     desk.shot("start");
@@ -492,8 +523,7 @@ fn an_update_never_loses_work_nor_stops_a_job() {
     desk.steps(3);
     assert!(!desk.harness.state().state.may_close);
 
-    desk.harness.get_by_label("Simuler").click();
-    desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    desk.connect();
     desk.harness.get_by_label("Démarrer").click();
     desk.wait(|app| app.state.dialogs.ready.is_some());
     desk.harness
@@ -511,7 +541,7 @@ fn an_update_never_loses_work_nor_stops_a_job() {
 }
 
 #[test]
-fn the_mcp_button_starts_a_protected_server() {
+fn the_mcp_server_starts_a_protected_server() {
     let mut desk = Desk::standard("mcp");
     // A port that is free now.
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -520,15 +550,17 @@ fn the_mcp_button_starts_a_protected_server() {
         .unwrap()
         .port();
     desk.harness.state_mut().state.settings.mcp.port = port;
-    desk.harness.get_by_label("MCP OFF").click();
-    desk.steps(4);
-    assert!(desk.harness.query_by_label("MCP ON").is_some());
+    desk.ask(Action::ToggleMcp);
+    assert!(
+        desk.harness
+            .query_by_label(&format!("MCP {port}"))
+            .is_some()
+    );
     let app = desk.harness.state();
     assert!(!app.state.settings.mcp.token.is_empty());
     assert!(!app.state.mcp.server.permissions().laser);
     assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
-    desk.harness.get_by_label("MCP ON").click();
-    desk.steps(4);
+    desk.ask(Action::ToggleMcp);
     assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
 }
 
@@ -619,7 +651,12 @@ fn a_box_is_made_then_packed() {
     desk.ask(Action::Deselect);
     desk.ask(Action::Show(Dialog::Nest));
     desk.shot("nest");
-    desk.harness.get_by_label("Ranger").click();
+    // The tool has the same name, and is drawn first.
+    desk.harness
+        .get_all_by_label("Ranger")
+        .last()
+        .unwrap()
+        .click();
     desk.steps(1);
     desk.wait(|app| !app.state.dialogs.nest.is_busy());
     assert!(!desk.harness.state().state.dialogs.is_open(Dialog::Nest));
@@ -638,15 +675,11 @@ fn the_rotary_blocks_what_would_spin_forever() {
     let mut desk = Desk::standard("rotary");
     desk.sample();
     desk.ask(Action::Show(Dialog::Rotary));
-    desk.harness
-        .get_by_label("Rotatif branché à la place de Y")
-        .click();
+    assert_eq!(desk.harness.state().state.step, Step::Tune);
+    desk.toggle("Rotatif branché à la place de Y");
     desk.steps(2);
     desk.shot("rotary");
-    desk.harness.key_press(Key::Escape);
-    desk.steps(2);
-    desk.harness.get_by_label("Simuler").click();
-    desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    desk.connect();
     let home = desk.harness.get_by_label("Origine");
     assert!(home.accesskit_node().is_disabled());
     let app = desk.harness.state();
@@ -670,11 +703,7 @@ fn an_interrupted_job_is_resumed_after_a_restart() {
         })
         .collect();
     desk.run(Command::AddShapes { shapes });
-    let start = |desk: &mut Desk| {
-        desk.harness.get_by_label("Simuler").click();
-        desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
-    };
-    start(&mut desk);
+    desk.connect();
     desk.harness.get_by_label("Démarrer").click();
     desk.wait(|app| app.state.dialogs.ready.is_some());
     desk.harness
@@ -706,7 +735,7 @@ fn an_interrupted_job_is_resumed_after_a_restart() {
     let context = desk.harness.ctx.clone();
     *desk.harness.state_mut() = App::new(&context, Folder::at(&folder), None);
     desk.steps(3);
-    start(&mut desk);
+    desk.connect();
     desk.harness.get_by_label("Reprendre le travail…").click();
     desk.steps(3);
     desk.shot("resume");
@@ -738,8 +767,7 @@ fn a_finished_job_leaves_nothing_behind() {
         3.0,
         3.0,
     )));
-    desk.harness.get_by_label("Simuler").click();
-    desk.wait(|app| *app.shared.lock().controller.state() == ControllerState::Idle);
+    desk.connect();
     desk.harness.get_by_label("Démarrer").click();
     desk.wait(|app| app.state.dialogs.ready.is_some());
     desk.harness
@@ -751,5 +779,163 @@ fn a_finished_job_leaves_nothing_behind() {
     assert!(desk.harness.state().state.unfinished.is_none());
     for name in ["unfinished.gcode", "unfinished.json"] {
         assert!(!desk.folder.join(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn every_setting_reaches_the_project() {
+    let mut desk = Desk::standard("tune");
+    desk.sample();
+    desk.ask(Action::Go(Step::Tune));
+    desk.harness.state_mut().state.tune.level = Level::All;
+    desk.steps(3);
+    desk.toggle("Pointillés");
+    desk.steps(3);
+    let layer = |desk: &Desk| {
+        let w = desk.harness.state().shared.clone();
+        let w = w.lock();
+        w.project.layer(LayerId::DEFAULT).unwrap().clone()
+    };
+    assert!(layer(&desk).perforated);
+    assert!(desk.harness.query_all_by_label("Longueur sautée").count() > 0);
+
+    // A search shows settings of every page, whatever the level.
+    desk.harness.state_mut().state.tune.level = Level::Simple;
+    desk.harness.state_mut().state.tune.query = "TRAJET".into();
+    desk.steps(3);
+    desk.shot("tune-search");
+    desk.toggle("Trajet le plus court");
+    desk.steps(3);
+    let shared = desk.harness.state().shared.clone();
+    assert!(!shared.lock().settings.shortest_path);
+
+    // Saved as a preset, then given to another layer.
+    desk.harness.state_mut().state.tune.query.clear();
+    desk.steps(2);
+    let field = desk.harness.get_by_label("Nom du préréglage");
+    field.focus();
+    field.type_text("Pliage");
+    desk.steps(2);
+    desk.harness.get_by_label("Enregistrer").click();
+    desk.steps(3);
+    let presets = &desk.harness.state().state.settings.presets;
+    assert!(presets.len() == 1 && presets[0].name == "Pliage" && presets[0].perforated);
+}
+
+#[test]
+fn keys_do_not_touch_a_hidden_drawing() {
+    let mut desk = Desk::standard("hidden");
+    desk.sample();
+    desk.ask(Action::SelectAll);
+    desk.ask(Action::Go(Step::Run));
+    desk.harness.key_press(Key::Delete);
+    desk.steps(3);
+    let a = desk.at(70.0, 65.0);
+    let b = desk.at(120.0, 90.0);
+    desk.drag(a, b);
+    assert_eq!(desk.shapes(), 5);
+    assert_eq!(desk.harness.state().state.step, Step::Run);
+    let w = desk.harness.state().shared.clone();
+    assert!(!w.lock().registry.can_redo());
+    // The step keys work everywhere.
+    desk.harness
+        .key_press_modifiers(Modifiers::COMMAND, Key::Num1);
+    desk.steps(3);
+    assert_eq!(desk.harness.state().state.step, Step::Draw);
+}
+
+#[test]
+fn the_head_goes_where_the_arrows_and_the_mouse_say() {
+    let mut desk = Desk::standard("head");
+    desk.sample();
+    desk.connect();
+    desk.harness.get_by_label("X+").click();
+    let near = |app: &App, x: f64, y: f64| {
+        let w = app.shared.lock();
+        let idle = *w.controller.state() == ControllerState::Idle;
+        idle && w
+            .controller
+            .position()
+            .is_some_and(|p| (p[0] - x).abs() < 0.6 && (p[1] - y).abs() < 0.6)
+    };
+    desk.wait(|app| near(app, 10.0, 0.0));
+    desk.harness
+        .get_by_label("Cliquer sur le plateau pour y aller")
+        .click();
+    desk.steps(3);
+    let p = desk.at(40.0, 30.0);
+    desk.click(p);
+    desk.wait(|app| near(app, 40.0, 30.0));
+    desk.harness.get_by_label("Depuis la tête").click();
+    desk.steps(3);
+    desk.wait(|app| !app.state.estimates.is_busy());
+    // Centered on the head, near a corner, the drawing goes out of the bed.
+    let warned = |desk: &Desk| {
+        let label = "le travail sortira du plateau";
+        desk.harness.query_by_label_contains(label).is_some()
+    };
+    assert!(warned(&desk));
+    desk.shot("head");
+    desk.harness.get_by_label("Comme dessiné").click();
+    desk.steps(3);
+    assert!(!warned(&desk));
+}
+
+/// Under the mouse, a setting shows its drawing at the right.
+#[test]
+fn settings_are_explained() {
+    let mut desk = Desk::standard("explained");
+    desk.sample();
+    desk.ask(Action::Go(Step::Tune));
+    desk.harness.state_mut().state.tune.level = Level::All;
+    for (layer, page, names) in [
+        (
+            0,
+            Page::Layer,
+            &[
+                "Descente par passe",
+                "Trait de coupe (kerf)",
+                "Dépasser le point de départ",
+                "Entrée hors de la pièce",
+                "Largeur des attaches",
+                "Pointillés",
+            ][..],
+        ),
+        (
+            1,
+            Page::Layer,
+            &[
+                "Intervalle",
+                "Angle",
+                "Croisé",
+                "Contour après remplissage",
+                "Aller-retour",
+                "Décalage du retour",
+                "Dépassement",
+            ],
+        ),
+        (
+            0,
+            Page::Path,
+            &["Trous avant le contour", "Trajet le plus court"],
+        ),
+    ] {
+        desk.harness.state_mut().state.layer = LayerId::Cut(layer);
+        desk.harness.state_mut().state.tune.page = page;
+        desk.steps(4);
+        for (i, name) in names.iter().enumerate() {
+            let at = desk
+                .harness
+                .get_all_by_label(name)
+                .next()
+                .unwrap()
+                .rect()
+                .center();
+            desk.harness.hover_at(at);
+            desk.steps(3);
+            // In the list, and as a title at the right.
+            assert!(desk.harness.query_all_by_label(name).count() > 1, "{name}");
+            desk.shot(&format!("explained-{page:?}-{layer}-{i}"));
+        }
     }
 }

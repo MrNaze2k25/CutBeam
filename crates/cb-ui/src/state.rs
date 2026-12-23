@@ -3,11 +3,14 @@
 use crate::actions::{Action, Dialog, Tool};
 use crate::canvas::CanvasState;
 use crate::dialogs::Dialogs;
+use crate::estimate::Estimates;
 use crate::i18n::{Explain, Lang};
 use crate::jobs::JobTask;
 use crate::preview::PreviewWindow;
 use crate::scene::Scene;
 use crate::settings::{AppSettings, Folder, McpTransport, Unit};
+use crate::steps::Step;
+use crate::tune::Tune;
 use crate::unfinished::Unfinished;
 use crate::update::Updater;
 use crate::view::View;
@@ -79,6 +82,12 @@ pub struct State {
     /// Layer of new shapes, also shown in the layer panel.
     pub layer: LayerId,
     pub tool: Tool,
+    /// Page on screen.
+    pub step: Step,
+    pub tune: Tune,
+    pub estimates: Estimates,
+    /// Copy of a layer to write in another one.
+    pub copy_layer: Option<cb_core::CutLayer>,
     pub view: View,
     pub scene: Scene,
     pub canvas: CanvasState,
@@ -143,6 +152,10 @@ impl State {
             selection: Vec::new(),
             layer: LayerId::DEFAULT,
             tool: Tool::Select,
+            step: Step::default(),
+            tune: Tune::default(),
+            estimates: Estimates::default(),
+            copy_layer: None,
             view: View::default(),
             scene: Scene::default(),
             canvas: CanvasState::default(),
@@ -415,7 +428,12 @@ impl State {
                     .unwrap_or_else(|| w.project.bed.rect());
                 self.view.fit(bounds);
             }
-            Action::Tool(tool) => self.choose_tool(tool),
+            Action::Tool(tool) => {
+                if tool == Tool::MoveLaser {
+                    self.go(Step::Run);
+                }
+                self.choose_tool(tool);
+            }
             Action::Show(dialog) => self.show(w, dialog),
             Action::ToggleMcp => {
                 self.settings.mcp.enabled = !self.settings.mcp.enabled;
@@ -442,6 +460,7 @@ impl State {
             | Action::ExportGcode
             | Action::Quit
             | Action::Update => {}
+            Action::Go(step) => self.go(step),
         }
     }
 
@@ -459,6 +478,19 @@ impl State {
             );
             self.toast(Tone::Bad, format!("{intro} ({problem})"));
         }
+    }
+
+    pub fn go(&mut self, step: Step) {
+        if step == self.step {
+            return;
+        }
+        self.step = step;
+        self.canvas.cancel();
+        if self.tool == Tool::MoveLaser || step != Step::Draw {
+            self.tool = Tool::Select;
+        }
+        // The bed does not have the same room in each step.
+        self.zoom_to_fit = true;
     }
 
     pub fn choose_tool(&mut self, tool: Tool) {
@@ -480,6 +512,10 @@ impl State {
         }
         match dialog {
             Dialog::Preview => self.preview.toggle(w),
+            Dialog::Rotary => {
+                self.go(Step::Tune);
+                self.tune.page = crate::tune::Page::Rotary;
+            }
             Dialog::Trace if crate::making::selected_picture(self, w).is_none() => {
                 let text = self.t("Sélectionnez d'abord une image.", "Select a picture first.");
                 self.toast(Tone::Bad, text);

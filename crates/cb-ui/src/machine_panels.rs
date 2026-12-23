@@ -1,23 +1,20 @@
 //! Panels about the machine: laser, materials, moves and console.
 
-use crate::actions::{Action, Dialog};
-use crate::bars::{anchor_picker, compute, labelled, state_color};
-use crate::i18n::{Lang, state_name};
+use crate::i18n::Lang;
 use crate::icons::{Icon, IconButton};
-use crate::jobs::{Purpose, duration_text};
+use crate::jobs::duration_text;
 use crate::settings::Unit;
 use crate::state::{State, Tone};
 use crate::theme;
-use crate::widgets::{self, Number, call_it, combo, form, length, number, row};
-use cb_cam::{LayerOrder, StartMode, frame_gcode};
-use cb_controller::{Confidence, ControllerState, Direction, MaterialSetting, Operation};
-use cb_core::kurbo::Point;
-use cb_core::{Command, CutLayer, CutMode};
+use crate::widgets::{self, call_it, combo, form, row};
+use cb_cam::frame_gcode;
+use cb_controller::{Confidence, Direction, MaterialSetting};
+use cb_core::{Command, CutLayer};
 use cb_mcp::{Workspace, workspace::layer_for_material};
-use eframe::egui::{self, Color32, RichText, ScrollArea, TextEdit, Ui, vec2};
+use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
 
 /// Shows the error of a request to the machine, if any.
-fn report(state: &mut State, result: Result<(), cb_controller::ControllerError>) {
+pub fn report(state: &mut State, result: Result<(), cb_controller::ControllerError>) {
     if let Err(e) = result {
         state.problem(&e);
     }
@@ -103,125 +100,6 @@ pub fn confidence_note(ui: &mut Ui, state: &State, w: &Workspace) {
     }
 }
 
-pub fn laser(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
-    let lang = state.lang();
-    if let Some(id) = profile_picker(ui, w, "laser", lang.t("Choisir…", "Choose…")) {
-        choose_profile(state, w, &id);
-    }
-    let label = lang.t("Assistant réglages machine", "Machine setup assistant");
-    if labelled(ui, Icon::Wizard, label, false).clicked() {
-        state.ask(Action::Show(Dialog::MachineAssistant));
-    }
-    ui.separator();
-    connection(ui, state, w);
-    ui.separator();
-    crate::unfinished::banner(ui, state);
-    job_buttons(ui, state, w);
-    ui.separator();
-    job_options(ui, state, w);
-}
-
-fn job_buttons(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
-    let lang = state.lang();
-    let machine = w.controller.state().clone();
-    let ready = machine == ControllerState::Idle && !state.job.is_busy();
-    ui.horizontal_wrapped(|ui| {
-        match machine {
-            ControllerState::Paused => {
-                if widgets::strong_button(ui, true, lang.t("Reprendre", "Resume")).clicked() {
-                    let result = w.controller.resume();
-                    report(state, result);
-                }
-            }
-            ControllerState::Running => {
-                if ui.button("Pause").clicked() {
-                    let result = w.controller.pause();
-                    report(state, result);
-                }
-            }
-            _ => {
-                if widgets::strong_button(ui, ready, lang.t("Démarrer", "Start")).clicked() {
-                    compute(state, w, Purpose::Start);
-                }
-            }
-        }
-        let text = RichText::new(lang.t("Arrêter", "Stop")).color(Color32::WHITE);
-        let stop = egui::Button::new(text).fill(theme::RED);
-        if ui.add_enabled(machine.is_connected(), stop).clicked() {
-            let result = w.controller.stop();
-            report(state, result);
-        }
-        let frame_button = egui::Button::new(lang.t("Cadrer", "Frame"));
-        let hint = lang.t(
-            "Fait le tour du travail, laser éteint",
-            "Goes around the job, laser off",
-        );
-        if ui
-            .add_enabled(ready, frame_button)
-            .on_hover_text(hint)
-            .clicked()
-        {
-            frame(state, w);
-        }
-        // The rotary would turn without ever finding a switch.
-        let can_home =
-            (ready || matches!(machine, ControllerState::Alarm(_))) && !w.settings.rotary.enabled;
-        let home = egui::Button::new(lang.t("Origine", "Home"));
-        if ui.add_enabled(can_home, home).clicked() {
-            let result = w.controller.home();
-            report(state, result);
-        }
-    });
-    if matches!(machine, ControllerState::Running | ControllerState::Paused) {
-        let progress = w.controller.progress();
-        ui.add(egui::ProgressBar::new(progress.fraction()).show_percentage());
-    }
-    if let ControllerState::Alarm(code) = &machine {
-        let text = cb_controller::protocol::alarm_text(code).map_or(
-            lang.t(
-                "La machine est bloquée. Faites la prise d'origine, ou déverrouillez si vous connaissez sa position.",
-                "The machine is locked. Home it, or unlock it if you know where it is.",
-            ),
-            |(fr, en)| lang.t(fr, en),
-        );
-        ui.add(egui::Label::new(RichText::new(text).color(theme::RED)).wrap());
-        if ui.button(lang.t("Déverrouiller", "Unlock")).clicked() {
-            let result = w.controller.unlock();
-            report(state, result);
-        }
-    }
-}
-
-fn connection(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
-    let lang = state.lang();
-    let connected = *w.controller.state() != ControllerState::Disconnected;
-    ui.horizontal(|ui| {
-        let color = state_color(w.controller.state());
-        widgets::dot(ui, color);
-        ui.colored_label(color, state_name(w.controller.state(), lang));
-        if let Some(info) = w.controller.firmware() {
-            ui.weak(info.kind.label());
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        if connected {
-            if ui.button(lang.t("Déconnecter", "Disconnect")).clicked() {
-                w.controller.disconnect();
-            }
-            return;
-        }
-        port_combo(ui, state);
-        let some = !state.settings.port_name.is_empty();
-        let button = egui::Button::new(lang.t("Connecter", "Connect"));
-        if ui.add_enabled(some, button).clicked() {
-            connect(state, w);
-        }
-        if ui.button(lang.t("Simuler", "Simulate")).clicked() {
-            simulate(w);
-        }
-    });
-}
-
 pub fn port_combo(ui: &mut Ui, state: &mut State) {
     let lang = state.lang();
     let shown = if state.settings.port_name.is_empty() {
@@ -265,7 +143,7 @@ pub fn simulate(w: &mut Workspace) {
     w.controller.connect_simulator(simulator);
 }
 
-fn frame(state: &mut State, w: &mut Workspace) {
+pub fn frame(state: &mut State, w: &mut Workspace) {
     let only = state.job.selection_only && !state.selection.is_empty();
     let shapes: Vec<_> = w
         .project
@@ -289,74 +167,6 @@ fn frame(state: &mut State, w: &mut Workspace) {
         }
         Err(e) => state.problem(&e),
     }
-}
-
-fn job_options(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
-    let lang = state.lang();
-    let start_name = |mode| match mode {
-        StartMode::Absolute => lang.t("Position du dessin", "Drawing position"),
-        StartMode::CurrentPosition => lang.t("Position de la tête", "Head position"),
-    };
-    let order_name = |order| match order {
-        LayerOrder::EngraveFirst => lang.t("Gravures d'abord", "Engrave first"),
-        LayerOrder::ByNumber => lang.t("Par numéro", "By number"),
-    };
-    let rotary = w.settings.rotary.enabled;
-    if rotary {
-        let diameter = state.unit().show(w.settings.rotary.object_diameter_mm);
-        let text = lang.t("Rotatif, Ø", "Rotary, Ø");
-        let text = format!("{text} {diameter:.1} {}…", state.unit().name());
-        let button = egui::Button::new(RichText::new(text).color(theme::AMBER));
-        if ui.add(button).clicked() {
-            state.ask(Action::Show(Dialog::Rotary));
-        }
-    }
-    form("job").show(ui, |ui| {
-        row(ui, lang.t("Départ", "Start from"), |ui| {
-            if rotary {
-                ui.label(start_name(StartMode::CurrentPosition));
-                return;
-            }
-            let shown = start_name(w.settings.start);
-            let name = lang.t("Départ", "Start from");
-            combo(ui, "start", name, 150.0, shown, |ui| {
-                for mode in [StartMode::Absolute, StartMode::CurrentPosition] {
-                    ui.selectable_value(&mut w.settings.start, mode, start_name(mode));
-                }
-            });
-        });
-        if rotary || w.settings.start == StartMode::CurrentPosition {
-            row(ui, lang.t("Sous la tête", "Under the head"), |ui| {
-                let mut anchor = (w.settings.anchor.x, w.settings.anchor.y);
-                let hint = lang.t(
-                    "Point du dessin placé sous la tête",
-                    "Point of the drawing placed under the head",
-                );
-                anchor_picker(ui, &mut anchor, hint);
-                (w.settings.anchor.x, w.settings.anchor.y) = anchor;
-            });
-        }
-        row(ui, lang.t("Ordre", "Order"), |ui| {
-            let shown = order_name(w.settings.order);
-            let name = lang.t("Ordre", "Order");
-            combo(ui, "order", name, 150.0, shown, |ui| {
-                for order in [LayerOrder::EngraveFirst, LayerOrder::ByNumber] {
-                    ui.selectable_value(&mut w.settings.order, order, order_name(order));
-                }
-            });
-        });
-    });
-    ui.checkbox(
-        &mut state.job.selection_only,
-        lang.t("Seulement la sélection", "Selection only"),
-    );
-    ui.checkbox(
-        &mut w.settings.return_home,
-        lang.t(
-            "Revenir au départ à la fin",
-            "Go back to the start at the end",
-        ),
-    );
 }
 
 fn material_text(m: &MaterialSetting, lang: Lang) -> String {
@@ -393,8 +203,8 @@ pub fn materials(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         note(
             ui,
             lang.t(
-                "Choisissez une machine dans l'onglet Laser pour voir ses réglages.",
-                "Choose a machine in the Laser tab to see its settings.",
+                "Choisissez votre modèle dans la page Machine pour voir ses réglages.",
+                "Choose your model in the Machine page to see its settings.",
             ),
         );
     }
@@ -433,23 +243,6 @@ pub fn materials(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     if let Some(index) = remove {
         state.settings.materials.remove(index);
     }
-    ui.horizontal(|ui| {
-        let hint = lang.t("Nom du réglage", "Setting name");
-        let field = TextEdit::singleline(&mut state.dialogs.material_name)
-            .hint_text(hint)
-            .desired_width(120.0);
-        call_it(&ui.add(field), hint);
-        let name = state.dialogs.material_name.trim().to_owned();
-        let button = egui::Button::new(lang.t("Garder ce calque", "Keep this layer"));
-        if let Some(layer) = &layer
-            && ui
-                .add_enabled(!name.is_empty() && can_apply, button)
-                .clicked()
-        {
-            state.settings.materials.push(own_material(layer, name));
-            state.dialogs.material_name.clear();
-        }
-    });
     note(
         ui,
         lang.t(
@@ -457,152 +250,6 @@ pub fn materials(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
             "These are starting points: run a material test. Never laser PVC or vinyl, they give off chlorine.",
         ),
     );
-}
-
-fn own_material(layer: &CutLayer, name: String) -> MaterialSetting {
-    MaterialSetting {
-        material: "custom".into(),
-        name_fr: name.clone(),
-        name_en: name,
-        operation: if layer.mode == CutMode::Line {
-            Operation::Cut
-        } else {
-            Operation::Engrave
-        },
-        thickness_mm: None,
-        speed_mm_min: layer.speed_mm_per_min,
-        power_pct: layer.max_power_pct,
-        passes: layer.passes,
-        interval_mm: layer.interval_mm,
-        air_assist: layer.air_assist,
-    }
-}
-
-pub fn moves(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
-    let lang = state.lang();
-    let unit = state.unit();
-    let options = w.job_options(None);
-    let position = w
-        .controller
-        .position()
-        .map(|[x, y]| options.to_bed(Point::new(x, y)));
-    let show = |v: f64| format!("{:.*}", unit.decimals(), unit.show(v));
-    ui.label(position.map_or_else(
-        || lang.t("Position inconnue", "Position unknown").to_owned(),
-        |p| format!("X {}   Y {} {}", show(p.x), show(p.y), unit.name()),
-    ));
-    let ready = matches!(
-        w.controller.state(),
-        ControllerState::Idle | ControllerState::Jogging
-    );
-    let go = ui.add_enabled_ui(ready, |ui| jog_pad(ui, lang)).inner;
-    let (sx, sy) = options.axis_signs();
-    let step = state.settings.jog_step_mm;
-    let speed = state
-        .settings
-        .jog_speed_mm_min
-        .min(w.settings.max_speed_mm_min);
-    let result = match go {
-        Some((0.0, 0.0)) if w.settings.rotary.enabled => {
-            let text = lang.t(
-                "Prise d'origine bloquée : le rotatif tournerait sans fin.",
-                "Homing is blocked: the rotary would turn without end.",
-            );
-            state.toast(Tone::Bad, text);
-            Ok(())
-        }
-        Some((0.0, 0.0)) => w.controller.home(),
-        Some((x, y)) => {
-            let (dx, dy) = (x * step * sx, y * step * sy * options.y_scale());
-            w.controller.jog_by(dx, dy, speed)
-        }
-        None => Ok(()),
-    };
-    report(state, result);
-    form("jog-options").show(ui, |ui| {
-        let name = lang.t("Pas", "Step");
-        row(ui, name, |ui| {
-            length(
-                ui,
-                unit,
-                &mut state.settings.jog_step_mm,
-                0.01..=1000.0,
-                name,
-            );
-            for preset in [0.1, 1.0, 10.0, 50.0] {
-                if ui.small_button(format!("{preset}")).clicked() {
-                    state.settings.jog_step_mm = unit.read(preset);
-                }
-            }
-        });
-        let name = lang.t("Vitesse", "Speed");
-        row(ui, name, |ui| {
-            let look = Number {
-                range: 1.0..=w.settings.max_speed_mm_min,
-                speed: 20.0,
-                decimals: 0,
-                suffix: " mm/min",
-            };
-            number(ui, &mut state.settings.jog_speed_mm_min, look, name);
-        });
-    });
-    ui.horizontal_wrapped(|ui| {
-        let bounds = state.selection_bounds(w);
-        let button = egui::Button::new(lang.t("Aller à la sélection", "Go to the selection"));
-        if ui.add_enabled(ready && bounds.is_some(), button).clicked()
-            && let Some(b) = bounds
-        {
-            let target = state.anchor_point(b);
-            crate::canvas::move_head_to(state, w, target);
-        }
-        let idle = *w.controller.state() == ControllerState::Idle;
-        let button = egui::Button::new(lang.t("Point visible 1 %", "Visible dot 1 %"));
-        let hint = lang.t(
-            "Allume le laser à 1 % pour viser. S'éteint au prochain mouvement ou après 30 s. Portez vos lunettes.",
-            "Lights the laser at 1 % to aim. Turns off at the next move or after 30 s. Wear your goggles.",
-        );
-        if ui.add_enabled(idle, button).on_hover_text(hint).clicked() {
-            let result = w.controller.aim(1.0, w.settings.s_max);
-            report(state, result);
-        }
-        let button = egui::Button::new(lang.t("Éteindre", "Turn off"));
-        if ui.add_enabled(idle, button).clicked() {
-            let result = w.controller.aim(0.0, w.settings.s_max);
-            report(state, result);
-        }
-    });
-}
-
-/// Arrows around a home button. Returns the direction asked, zero for home.
-fn jog_pad(ui: &mut Ui, lang: Lang) -> Option<(f64, f64)> {
-    let home = lang.t("Prise d'origine", "Home the machine");
-    let pad = [
-        [None, Some((Icon::Up, "Y+", (0.0, 1.0))), None],
-        [
-            Some((Icon::Left, "X-", (-1.0, 0.0))),
-            Some((Icon::Home, home, (0.0, 0.0))),
-            Some((Icon::Right, "X+", (1.0, 0.0))),
-        ],
-        [None, Some((Icon::Down, "Y-", (0.0, -1.0))), None],
-    ];
-    let mut go = None;
-    egui::Grid::new("jog")
-        .spacing(vec2(4.0, 4.0))
-        .show(ui, |ui| {
-            for line in pad {
-                for cell in line {
-                    let Some((icon, name, direction)) = cell else {
-                        ui.label("");
-                        continue;
-                    };
-                    if IconButton::new(icon, name).size(36.0).show(ui).clicked() {
-                        go = Some(direction);
-                    }
-                }
-                ui.end_row();
-            }
-        });
-    go
 }
 
 pub fn console(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
