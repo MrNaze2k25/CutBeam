@@ -164,6 +164,9 @@ impl FontBook {
         let families = [
             fontdb::Family::Name(&spec.font_family),
             fontdb::Family::SansSerif,
+            // Common stand-ins where Arial is not installed.
+            fontdb::Family::Name("Liberation Sans"),
+            fontdb::Family::Name("DejaVu Sans"),
         ];
         let query = fontdb::Query {
             families: &families,
@@ -231,16 +234,28 @@ fn pt(x: f32, y: f32) -> Point {
     Point::new(f64::from(x), f64::from(y))
 }
 
+/// Height of the drawn "H", since some fonts declare a wrong one.
+fn capital_height(font: &FontRef<'_>) -> Option<f64> {
+    let outline = font.outline_glyphs().get(font.charmap().map('H')?)?;
+    let mut pen = Pen {
+        path: BezPath::new(),
+        place: Affine::IDENTITY,
+    };
+    let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+    outline.draw(settings, &mut pen).ok()?;
+    let height = pen.path.bounding_box().height();
+    (height.is_finite() && height > 0.0).then_some(height)
+}
+
 fn layout(font: &FontRef<'_>, spec: &TextSpec, text: &str) -> BezPath {
     let place = LocationRef::default();
     let metrics = font.metrics(Size::unscaled(), place);
     let widths = font.glyph_metrics(Size::unscaled(), place);
     let outlines = font.outline_glyphs();
     let letters = font.charmap();
-    let cap = metrics
-        .cap_height
-        .filter(|h| *h > 0.0)
-        .map_or(f64::from(metrics.units_per_em) * 0.7, f64::from);
+    let cap = capital_height(font)
+        .or(metrics.cap_height.filter(|h| *h > 0.0).map(f64::from))
+        .unwrap_or(f64::from(metrics.units_per_em) * 0.7);
     let scale = spec.height_mm / cap;
     let leading = f64::from(metrics.ascent - metrics.descent + metrics.leading);
     let line_step = leading * scale + spec.line_spacing_mm;
@@ -360,6 +375,25 @@ mod tests {
         bent.welded = true;
         let outline = book.outline(&bent, "CutBeam").unwrap();
         assert!(outline.bounding_box().is_finite());
+    }
+
+    #[test]
+    fn every_font_with_an_h_gets_the_right_height() {
+        let book = FontBook::system();
+        for face in book.db.faces() {
+            let height = book.db.with_face_data(face.id, |data, index| {
+                let font = FontRef::from_index(data, index).ok()?;
+                capital_height(&font)?;
+                Some(layout(&font, &spec("H"), "H").bounding_box().height())
+            });
+            if let Some(Some(height)) = height {
+                assert!(
+                    (height - 10.0).abs() < 0.01,
+                    "{:?}: {height}",
+                    face.families
+                );
+            }
+        }
     }
 
     #[test]
