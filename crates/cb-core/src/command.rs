@@ -35,6 +35,8 @@ pub enum CommandError {
     BadValue(&'static str),
     #[error("page {0} does not exist")]
     UnknownPage(usize),
+    #[error("ungroup the shapes first")]
+    GroupedShape,
     #[error("a project keeps at least one page")]
     LastPage,
     #[error("batches are nested too deeply")]
@@ -137,6 +139,15 @@ pub enum Command {
         op: BooleanOp,
         ids: Vec<ShapeId>,
     },
+    /// Removes the stretch of an outline nearest to `at`, between the lines
+    /// that cross it.
+    Trim {
+        id: ShapeId,
+        at: [f64; 2],
+        /// Join what is left to open lines that end at the same place.
+        #[serde(default = "yes")]
+        join: bool,
+    },
     /// Adds outlines at `distance_mm`, inside when negative.
     OffsetShapes {
         ids: Vec<ShapeId>,
@@ -207,6 +218,10 @@ pub enum Command {
     Batch {
         commands: Vec<Command>,
     },
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// What a command produced.
@@ -384,6 +399,7 @@ fn apply(project: &mut Project, command: &Command, depth: usize) -> Result<Outco
             }
         })?,
         Command::Boolean { op, ids } => boolean(project, *op, ids)?,
+        Command::Trim { id, at, join } => trim(project, *id, Point::new(at[0], at[1]), *join)?,
         Command::OffsetShapes {
             ids,
             distance_mm,
@@ -696,6 +712,38 @@ fn boolean(
         Affine::IDENTITY,
         ShapeKind::Path { path },
     )?])
+}
+
+fn trim(
+    project: &mut Project,
+    id: ShapeId,
+    at: Point,
+    join: bool,
+) -> Result<Vec<ShapeId>, CommandError> {
+    if !at.is_finite() {
+        return Err(CommandError::BadValue("point"));
+    }
+    let shape = project.shape(id).ok_or(CommandError::UnknownShape(id))?;
+    if matches!(shape.kind, ShapeKind::Group { .. }) {
+        return Err(CommandError::GroupedShape);
+    }
+    let result =
+        crate::trim::trim(project, id, at, join).ok_or(CommandError::BadValue("outline"))?;
+    if !result.joined.is_empty() {
+        take(project, &result.joined)?;
+    }
+    if result.path.elements().is_empty() {
+        take(project, &[id])?;
+        return Ok(vec![]);
+    }
+    edit(project, &[id], |shape| {
+        shape.kind = ShapeKind::Path {
+            path: result.path.clone(),
+        };
+        shape.set_affine(Affine::IDENTITY);
+        // Their places were measured on the old outline.
+        shape.tabs.clear();
+    })
 }
 
 fn offset(

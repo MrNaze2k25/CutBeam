@@ -492,7 +492,7 @@ impl State {
         self.canvas.cancel();
         self.tool = tool;
         self.canvas.node = None;
-        if !matches!(tool, Tool::Select | Tool::Nodes | Tool::Tabs) {
+        if !matches!(tool, Tool::Select | Tool::Nodes | Tool::Tabs | Tool::Trim) {
             self.selection.clear();
         }
     }

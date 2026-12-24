@@ -77,6 +77,7 @@ impl Explain for CommandError {
             Self::EmptyResult => "Le résultat est vide.".into(),
             Self::BadValue(name) => format!("Valeur invalide : {name}."),
             Self::UnknownPage(_) => "Cette page n'existe pas.".into(),
+            Self::GroupedShape => "Dégroupez d'abord ces formes.".into(),
             Self::LastPage => "Un projet garde au moins une page.".into(),
             Self::NestedBatch => "Trop de commandes imbriquées.".into(),
             Self::Shape(e) => e.explain(lang),

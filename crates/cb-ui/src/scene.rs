@@ -129,6 +129,27 @@ impl Scene {
         around.map(|(_, id)| id)
     }
 
+    /// Topmost shape with a line under the point. Pictures have none.
+    pub fn pick_line(&self, project: &Project, p: Point, reach: f64) -> Option<ShapeId> {
+        let visible = |s: &&Arc<Shape>| project.layer(s.layer).is_none_or(|l| l.visible);
+        let line = |s: &&Arc<Shape>| !matches!(s.kind, ShapeKind::Image(_));
+        let distance = |id: ShapeId| {
+            let drawn = self.get(id)?;
+            let near = drawn.bounds.inflate(reach, reach).contains(p);
+            near.then(|| drawn.probe(p).0)
+        };
+        project
+            .shapes()
+            .iter()
+            .rev()
+            .filter(visible)
+            .filter(line)
+            .filter_map(|s| Some((distance(s.id)?, s.id)))
+            .filter(|(d, _)| *d <= reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
     /// Texture of a picture with its settings applied, white made transparent.
     pub fn texture(&mut self, ctx: &Context, image: &ImageData) -> TextureHandle {
         let same = |other: &ImageData| {

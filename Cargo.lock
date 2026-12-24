@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "cb-brand"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "egui",
  "image",
@@ -597,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "cb-cam"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cb-core",
  "cb-io",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "cb-controller"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cb-core",
  "serde",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "cb-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "fontdb",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "cb-deploy"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cb-brand",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "cb-io"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "cb-core",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "cb-mcp"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cb-cam",
  "cb-controller",
@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "cb-ui"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cb-brand",

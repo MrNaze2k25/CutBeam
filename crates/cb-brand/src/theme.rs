@@ -16,6 +16,8 @@ pub const MUTED: Color32 = Color32::from_rgb(0x9A, 0xA6, 0xB4);
 pub const DISABLED: Color32 = Color32::from_rgb(0x62, 0x6C, 0x79);
 pub const CYAN: Color32 = Color32::from_rgb(0x08, 0x91, 0xB2);
 pub const CYAN_BRIGHT: Color32 = Color32::from_rgb(0x00, 0xA8, 0xC6);
+/// Only for news about CutBeam itself.
+pub const BLUE: Color32 = Color32::from_rgb(0x2F, 0x81, 0xF7);
 pub const OFF_BED: Color32 = Color32::from_rgb(0x3A, 0x40, 0x4A);
 pub const GREEN: Color32 = Color32::from_rgb(0x34, 0xB5, 0x70);
 pub const RED: Color32 = Color32::from_rgb(0xE8, 0x5C, 0x54);

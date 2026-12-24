@@ -18,6 +18,7 @@ pub mod qr;
 pub mod shape;
 pub mod text;
 pub mod trace;
+pub mod trim;
 pub mod units;
 
 pub use command::{

@@ -27,7 +27,7 @@ A machine does not know where its head is when it is switched on. With limit swi
 
 ## What it does
 
-- Draws lines, rectangles, ellipses, polygons, stars, text and QR codes, with node editing, tabs, offsets, welding, subtraction and arrays.
+- Draws lines, rectangles, ellipses, polygons, stars, text and QR codes, with node editing, tabs, offsets, welding, subtraction and arrays. Scissors remove the part of a line between two crossings.
 - Opens SVG, DXF, PNG, JPG and BMP files. Exports SVG, DXF and G-code.
 - Has 24 cut layers and two guide layers that never reach the laser.
 - Turns a picture into outlines to cut or fill.
@@ -62,7 +62,7 @@ The files are not signed, so Windows may show a warning the first time. Compare 
 
 ## Updates
 
-CutBeam looks for a new version on this page when it starts. When there is one, a blue **Update** button appears at the top right. Click it: CutBeam downloads the new version, checks it, closes, and opens again with your project. It asks before it closes if you have unsaved changes, and it waits for the end of a running job.
+CutBeam looks for a new version on this page when it starts. When there is one, a blue **Update to x.y.z** button appears at the top right. Click it: CutBeam downloads the new version, checks it, closes, and opens again with your project. It asks before it closes if you have unsaved changes, and it waits for the end of a running job.
 
 You can turn the check off in **Settings > General and look**. It sends nothing about you or your projects.
 

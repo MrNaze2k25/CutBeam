@@ -8,6 +8,7 @@ use crate::view::{View, nice_step};
 use cb_cam::StartMode;
 use cb_core::kurbo::{Affine, BezPath, Point, Rect as BedRect};
 use cb_core::shape::scale_around;
+use cb_core::trim::Trimmer;
 use cb_core::{AlignMode, Command, CutMode, LayerId, NewShape, ShapeId, ShapeKind, TextShape};
 use cb_mcp::Workspace;
 use eframe::egui::{
@@ -51,6 +52,10 @@ pub struct CanvasState {
     /// Lines that explain a snap: a vertical and a horizontal one.
     guides: (Option<f64>, Option<f64>),
     pub cursor: Option<Point>,
+    /// Shape under the scissors, with its crossings, for one revision.
+    trimmer: Option<(u64, ShapeId, Trimmer)>,
+    /// What the next cut removes.
+    trimmed: Option<BezPath>,
 }
 
 impl CanvasState {
@@ -246,6 +251,7 @@ fn interact(ui: &Ui, state: &mut State, w: &mut Workspace, response: &Response) 
         }
         Tool::Nodes => node_tool(ui, state, w, response, pointer, origin),
         Tool::Tabs => tab_tool(ui, state, w, response, pointer),
+        Tool::Trim => trim_tool(ui, state, w, response, pointer),
         Tool::Text => text_tool(ui, state, w, response, pointer),
         Tool::Measure => measure_tool(ui, state, w, response, pointer, origin),
         Tool::MoveLaser => laser_tool(ui, state, w, response, pointer),
@@ -800,6 +806,57 @@ fn tab_tool(ui: &Ui, state: &mut State, w: &mut Workspace, response: &Response, 
     state.run(w, Command::SetTabs { id, tabs });
 }
 
+/// Shows in red what a click removes: the stretch of line between the two
+/// nearest crossings.
+fn trim_tool(ui: &Ui, state: &mut State, w: &mut Workspace, response: &Response, pointer: Pos2) {
+    state.canvas.trimmed = None;
+    if !response.contains_pointer() {
+        return;
+    }
+    // The scissors are drawn instead.
+    ui.set_cursor_icon(CursorIcon::None);
+    let here = state.view.to_bed(pointer);
+    let reach = state.view.mm(PICK_PX * 1.5);
+    let Some(id) = state.scene.pick_line(&w.project, here, reach) else {
+        return;
+    };
+    let grouped = w
+        .project
+        .shape(id)
+        .is_some_and(|s| matches!(s.kind, ShapeKind::Group { .. }));
+    if grouped {
+        if response.clicked() {
+            state.problem(&cb_core::CommandError::GroupedShape);
+        }
+        return;
+    }
+    let revision = w.registry.revision();
+    let known = state
+        .canvas
+        .trimmer
+        .as_ref()
+        .is_some_and(|(r, shape, _)| (*r, *shape) == (revision, id));
+    if !known {
+        state.canvas.trimmer = Trimmer::new(&w.project, id).map(|t| (revision, id, t));
+    }
+    let section = state
+        .canvas
+        .trimmer
+        .as_ref()
+        .and_then(|(_, _, t)| t.section(here));
+    let Some(section) = section.filter(|s| s.distance <= reach) else {
+        return;
+    };
+    if response.clicked() {
+        let join = !ui.input(|i| i.modifiers.command);
+        state.selection.clear();
+        let at = [here.x, here.y];
+        state.run(w, Command::Trim { id, at, join });
+    } else {
+        state.canvas.trimmed = Some(section.path);
+    }
+}
+
 fn text_tool(ui: &Ui, state: &mut State, w: &mut Workspace, response: &Response, pointer: Pos2) {
     ui.set_cursor_icon(CursorIcon::Text);
     if !response.clicked() {
@@ -1250,6 +1307,24 @@ fn draw_tool(painter: &Painter, state: &State, w: &Workspace) {
         1.6,
         theme::rgb(w.project.layer(state.layer).map_or([0; 3], |l| l.color)),
     );
+    if state.tool == Tool::Trim {
+        if let Some(path) = &state.canvas.trimmed {
+            draw_path(painter, view, path, Stroke::new(3.5, theme::RED));
+        }
+        if let Some(p) = state.canvas.cursor {
+            // The blades cross on the pointer.
+            let p = view.to_screen(p);
+            let place = Rect::from_center_size(p - vec2(3.0, 0.0), vec2(26.0, 26.0));
+            let active = state.canvas.trimmed.is_some();
+            let ink = if active {
+                theme::RED
+            } else {
+                theme::BACKGROUND
+            };
+            painter.circle_filled(place.center(), 15.0, Color32::from_white_alpha(200));
+            crate::icons::paint(painter, place, crate::icons::Icon::Scissors, ink, ink);
+        }
+    }
     if let Drag::Marquee(from) = state.canvas.drag
         && let Some(to) = state.canvas.cursor
     {
@@ -1460,6 +1535,10 @@ fn tool_hint(ui: &mut Ui, area: Rect, state: &mut State) {
         Tool::Tabs => state.t(
             "Cliquez sur un contour pour poser ou enlever une attache.",
             "Click an outline to add or remove a tab.",
+        ),
+        Tool::Trim => state.t(
+            "Cliquez sur un trait : la partie en rouge, entre deux croisements, disparaît. Ctrl : ne pas relier le reste.",
+            "Click a line: the red part, between two crossings, goes away. Ctrl: do not join the rest.",
         ),
         Tool::Text => state.t("Cliquez pour placer le texte.", "Click to place the text."),
         Tool::Measure => state.t("Glissez entre deux points.", "Drag between two points."),

@@ -74,6 +74,7 @@ pub fn menu(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                         A::Tool(Tool::Polygon),
                         A::Tool(Tool::Nodes),
                         A::Tool(Tool::Tabs),
+                        A::Tool(Tool::Trim),
                         A::Tool(Tool::Text),
                         A::Tool(Tool::Measure),
                     ],
@@ -205,28 +206,34 @@ fn corner(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     }
 }
 
-/// Shown only when there is a new version.
+/// Shown only when there is a new version: a blue pill with the CutBeam sign.
 fn update(ui: &mut Ui, state: &mut State) {
     let lang = state.lang();
-    let (text, hint) = match &state.updater.stage {
+    let (text, hint, part) = match &state.updater.stage {
         Stage::Nothing | Stage::Checking => return,
-        Stage::Downloading(_, part) => {
-            let percent = (part * 100.0).round();
-            let text = lang.t("Téléchargement", "Downloading");
-            ui.label(format!("{text} {percent:.0} %"));
-            ui.add(egui::Spinner::new().size(14.0));
-            return;
-        }
         Stage::Available(release) => (
             format!(
                 "{} {}",
-                lang.t("Mettre à jour :", "Update:"),
+                lang.t("Mettre à jour vers", "Update to"),
                 release.version
             ),
             lang.t(
                 "Télécharge la nouvelle version, puis redémarre CutBeam",
                 "Downloads the new version, then restarts CutBeam",
             ),
+            None,
+        ),
+        Stage::Downloading(_, part) => (
+            format!(
+                "{} {:.0} %",
+                lang.t("Téléchargement", "Downloading"),
+                (part * 100.0).round()
+            ),
+            lang.t(
+                "CutBeam redémarrera tout seul",
+                "CutBeam will restart by itself",
+            ),
+            Some(*part),
         ),
         Stage::Ready(..) => (
             lang.t("Redémarrer et mettre à jour", "Restart and update")
@@ -235,12 +242,55 @@ fn update(ui: &mut Ui, state: &mut State) {
                 "La nouvelle version est téléchargée",
                 "The new version is downloaded",
             ),
+            None,
         ),
     };
-    let button = widgets::strong_button(ui, true, &text).on_hover_text(hint);
-    if button.clicked() {
+    if pill(ui, &text, part).on_hover_text(hint).clicked() {
         state.ask(Action::Update);
     }
+}
+
+/// Rounded button with the sign. `part` fills it while something is going on,
+/// and then it cannot be clicked.
+fn pill(ui: &mut Ui, text: &str, part: Option<f32>) -> egui::Response {
+    const HEIGHT: f32 = 24.0;
+    let font = egui::FontId::proportional(13.0);
+    let white = egui::Color32::WHITE;
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, white);
+    let size = vec2(galley.size().x + 42.0, HEIGHT);
+    let sense = if part.is_some() {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let ready = part.is_none();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ready, text));
+    let painter = ui.painter();
+    let round = HEIGHT / 2.0;
+    let fill = match part {
+        Some(_) => theme::BLUE.gamma_multiply(0.45),
+        None if response.hovered() || response.has_focus() => {
+            theme::BLUE.lerp_to_gamma(white, 0.18)
+        }
+        None => theme::BLUE,
+    };
+    painter.rect_filled(rect, round, fill);
+    if let Some(part) = part {
+        let mut done = rect;
+        done.set_width(rect.width() * part.clamp(0.0, 1.0));
+        ui.painter()
+            .with_clip_rect(done)
+            .rect_filled(rect, round, theme::BLUE);
+    }
+    let painter = ui.painter();
+    let center = rect.left_center() + vec2(round, 0.0);
+    painter.circle_filled(center, 9.0, theme::FIELD);
+    let sign = egui::Rect::from_center_size(center, vec2(13.0, 13.0));
+    cb_brand::logo::paint_logo(painter, sign);
+    let at = rect.left_center() + vec2(28.0, -galley.size().y / 2.0);
+    painter.galley(at, galley, white);
+    response
 }
 
 fn tool_button(ui: &mut Ui, state: &mut State, action: Action, active: bool, enabled: bool) {
@@ -657,6 +707,7 @@ const TOOLS: [(&str, &str, &[NamedTool]); 4] = [
         "Modifier",
         "Change",
         &[
+            (Action::Tool(Tool::Trim), "Ciseaux", "Scissors", 0),
             (Action::Show(Dialog::Offset), "Décaler", "Offset", 1),
             (Action::Boolean(BooleanOp::Weld), "Souder", "Weld", 1),
             (Action::Boolean(BooleanOp::Union), "Unir", "Unite", 2),

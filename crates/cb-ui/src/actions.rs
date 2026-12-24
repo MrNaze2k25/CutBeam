@@ -15,6 +15,8 @@ pub enum Tool {
     Polygon,
     Nodes,
     Tabs,
+    /// Removes a stretch of outline between two crossings.
+    Trim,
     Text,
     Measure,
     MoveLaser,
@@ -114,7 +116,7 @@ const fn info(
 
 impl Action {
     /// Actions that can have a shortcut, in the order of the settings page.
-    pub const ALL: [Action; 70] = [
+    pub const ALL: [Action; 71] = [
         Self::Show(Dialog::Tune),
         Self::New,
         Self::Open,
@@ -165,6 +167,7 @@ impl Action {
         Self::Tool(Tool::Polygon),
         Self::Tool(Tool::Nodes),
         Self::Tool(Tool::Tabs),
+        Self::Tool(Tool::Trim),
         Self::Tool(Tool::Text),
         Self::Tool(Tool::Measure),
         Self::Tool(Tool::MoveLaser),
@@ -428,6 +431,13 @@ impl Action {
                     "Edit nodes",
                     Some(I::Nodes),
                     "N",
+                ),
+                Tool::Trim => info(
+                    "tool_trim",
+                    "Ciseaux",
+                    "Scissors",
+                    Some(I::Scissors),
+                    "Ctrl+K",
                 ),
                 Tool::Tabs => info("tool_tabs", "Attaches", "Tabs", Some(I::Tabs), "A"),
                 Tool::Text => info("tool_text", "Texte", "Text", Some(I::Text), "T"),

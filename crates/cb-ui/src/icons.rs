@@ -75,6 +75,7 @@ pub enum Icon {
     Plus,
     Wizard,
     Star,
+    Scissors,
     Pencil,
     Wrench,
     Picture,
@@ -581,6 +582,12 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32, accent: 
         Icon::Plus => {
             p.path_with(&[(12.0, 5.0), (12.0, 19.0)], hot);
             p.path_with(&[(5.0, 12.0), (19.0, 12.0)], hot);
+        }
+        Icon::Scissors => {
+            p.circle_with(6.0, 6.5, 3.0, hot);
+            p.circle_with(6.0, 17.5, 3.0, hot);
+            p.path(&[(8.6, 8.2), (21.0, 17.5)]);
+            p.path(&[(8.6, 15.8), (21.0, 6.5)]);
         }
         Icon::Pencil => {
             p.closed(

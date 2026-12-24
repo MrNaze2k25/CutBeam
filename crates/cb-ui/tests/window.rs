@@ -493,7 +493,7 @@ fn an_update_never_loses_work_nor_stops_a_job() {
     let mut desk = Desk::new("update", vec2(980.0, 620.0), Lang::Fr);
     assert!(
         desk.harness
-            .query_by_label_contains("Mettre à jour")
+            .query_by_label_contains("Mettre à jour vers")
             .is_none()
     );
     let release = Release {
@@ -1005,4 +1005,35 @@ fn the_place_of_the_head_is_asked_first() {
     });
     desk.shot("locate-running");
     assert_eq!(log.lock().unwrap().crashes, 0);
+}
+
+#[test]
+fn scissors_cut_between_two_crossings() {
+    let mut desk = Desk::standard("scissors");
+    let circle =
+        |x| NewShape::new(LayerId::DEFAULT, ShapeKind::Ellipse { rx: 40.0, ry: 40.0 }).at(x, 100.0);
+    desk.run(Command::AddShapes {
+        shapes: vec![circle(120.0), circle(170.0)],
+    });
+    desk.ask(Action::Tool(Tool::Trim));
+    // The left side of the second circle, inside the first one.
+    let p = desk.at(130.0, 100.0);
+    desk.harness.hover_at(p);
+    desk.steps(2);
+    desk.shot("scissors");
+    assert_eq!(desk.shapes(), 2, "nothing happens before the click");
+    desk.click(p);
+    let q = desk.at(160.0, 100.0);
+    desk.click(q);
+    // Both arcs are one outline now.
+    assert_eq!(desk.shapes(), 1);
+    let w = desk.harness.state().shared.clone();
+    let bounds = w.lock().project.bounds(&[]).unwrap();
+    assert!((bounds.width() - 130.0).abs() < 0.1);
+    let away = desk.at(250.0, 180.0);
+    desk.harness.hover_at(away);
+    desk.steps(2);
+    desk.shot("scissors-done");
+    desk.ask(Action::Undo);
+    assert_eq!(desk.shapes(), 2);
 }
