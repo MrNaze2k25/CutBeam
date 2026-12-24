@@ -130,6 +130,8 @@ fn github_tool() -> Result<PathBuf> {
         let login = ["auth", "login", "--hostname", "github.com"];
         let _ = Command::new(&gh)
             .args(login)
+            // Without this right, GitHub refuses the file of the automatic tests.
+            .args(["--scopes", "workflow"])
             .args(["--git-protocol", "https", "--web"])
             .status();
         ensure!(signed_in(), "la connexion à GitHub n'a pas abouti");
