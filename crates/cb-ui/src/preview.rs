@@ -94,11 +94,11 @@ impl Plot {
     }
 
     fn advance(&mut self, moves: &[(&Move, Option<f64>)], until: usize) -> bool {
+        let changed = until != self.done || self.texture.is_none();
         if until < self.done {
             self.image.pixels_mut().fill(Color32::WHITE);
             self.done = 0;
         }
-        let changed = until != self.done || self.texture.is_none();
         for (m, width) in &moves[self.done..until] {
             self.draw(m, *width);
         }
@@ -261,8 +261,10 @@ fn controls(ui: &mut Ui, state: &mut State) {
             }
         }
         ui.add_enabled_ui(ready, |ui| {
+            // Rounded like the slider does, which otherwise counts its own
+            // rounding as a move of the user and stops the playback.
             let mut percent = if duration > 0.0 {
-                p.time / duration * 100.0
+                (p.time / duration * 1000.0).round() / 10.0
             } else {
                 0.0
             };
@@ -419,7 +421,7 @@ mod tests {
         assert!(dark(&plot) > 41);
         plot.advance(&moves, 1);
         assert_eq!(dark(&plot), 41);
-        plot.advance(&moves, 0);
+        assert!(plot.advance(&moves, 0), "the empty bed is shown too");
         assert_eq!(dark(&plot), 0);
     }
 }

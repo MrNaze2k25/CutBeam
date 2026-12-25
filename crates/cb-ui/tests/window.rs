@@ -1037,3 +1037,24 @@ fn scissors_cut_between_two_crossings() {
     desk.ask(Action::Undo);
     assert_eq!(desk.shapes(), 2);
 }
+
+#[test]
+fn the_preview_plays_to_the_end() {
+    let mut desk = Desk::standard("play");
+    desk.run(Command::add(NewShape::rect(
+        LayerId::DEFAULT,
+        20.0,
+        20.0,
+        120.0,
+        90.0,
+    )));
+    desk.ask(Action::Show(Dialog::Preview));
+    desk.wait(|app| !app.state.job.is_busy());
+    desk.harness.get_by_label("Lecture").click();
+    desk.steps(60);
+    assert!(desk.harness.state().state.preview.is_playing());
+    // About 25 s of work, played ten times faster.
+    desk.steps(240);
+    assert!(!desk.harness.state().state.preview.is_playing());
+    assert!(desk.harness.query_by_label_contains("0:00 /").is_none());
+}
