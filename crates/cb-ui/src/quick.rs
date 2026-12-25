@@ -24,6 +24,8 @@ fn settings<'a>(state: &'a State, w: &'a Workspace) -> impl Iterator<Item = &'a 
 fn material_name(m: &MaterialSetting, lang: Lang) -> String {
     let known = match m.material.as_str() {
         "plywood" => lang.t("Contreplaqué", "Plywood"),
+        "basswood" => lang.t("Tilleul", "Basswood"),
+        "bamboo" => lang.t("Bambou", "Bamboo"),
         "mdf" => "MDF",
         "black_acrylic" => lang.t("Acrylique noir", "Black acrylic"),
         "leather" => lang.t("Cuir végétal", "Vegetable leather"),
@@ -177,8 +179,8 @@ fn offer(ui: &mut Ui, state: &mut State, w: &mut Workspace, id: LayerId) {
     note(
         ui,
         lang.t(
-            "Points de départ. Essayez d'abord sur une chute, surtout avec une autre épaisseur.",
-            "Starting points. Try on a scrap piece first, above all with another thickness.",
+            "Essayez d'abord sur une chute. La pièce ne se détache pas ? Ajoutez une passe. Trop clair ? Baissez la vitesse.",
+            "Try on a scrap piece first. The part does not fall? Add a pass. Too pale? Lower the speed.",
         ),
     );
     if ui

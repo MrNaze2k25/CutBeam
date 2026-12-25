@@ -1136,7 +1136,7 @@ fn a_click_on_a_layer_offers_to_engrave_or_cut() {
             engraved.max_power_pct,
             engraved.passes
         ),
-        (1800.0, 40.0, 1)
+        (1450.0, 80.0, 1)
     );
     assert!(!offered(&desk, "Couper 3 mm"), "the choice closes the menu");
 
@@ -1148,13 +1148,13 @@ fn a_click_on_a_layer_offers_to_engrave_or_cut() {
     assert_eq!(cut.mode, CutMode::Line);
     assert_eq!(
         (cut.speed_mm_per_min, cut.max_power_pct, cut.passes),
-        (360.0, 100.0, 2)
+        (180.0, 100.0, 4)
     );
     desk.shot("quick-done");
-    // A cut only material says so.
-    desk.harness.state_mut().state.settings.material = Some("mdf".into());
+    // Slate cannot be cut, and the menu says so.
+    desk.harness.state_mut().state.settings.material = Some("slate".into());
     desk.click_layer("L02");
-    assert!(offered(&desk, "Pas de réglage connu pour graver"));
+    assert!(offered(&desk, "Pas de réglage connu pour couper"));
     desk.harness.key_press(Key::Escape);
     desk.steps(3);
     desk.ask(Action::Undo);
@@ -1178,5 +1178,5 @@ fn a_picture_stays_a_picture_when_it_gets_a_material() {
     let shared = desk.harness.state().shared.clone();
     let w = shared.lock();
     let layer = w.project.layer(LayerId::Cut(2)).unwrap();
-    assert_eq!((layer.mode, layer.max_power_pct), (CutMode::Image, 70.0));
+    assert_eq!((layer.mode, layer.max_power_pct), (CutMode::Image, 80.0));
 }

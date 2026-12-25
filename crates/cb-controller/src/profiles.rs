@@ -412,6 +412,41 @@ mod tests {
         }
     }
 
+    /// Published tables and tests agree on the energy that goes through 3 mm of
+    /// plywood, or that makes an engraving easy to see.
+    #[test]
+    fn blue_diodes_get_enough_energy() {
+        let catalog = Catalog::built_in();
+        for p in &catalog.profiles {
+            if !(440.0..=460.0).contains(&p.wavelength_nm) {
+                continue;
+            }
+            let find = |material: &str, operation, thickness| {
+                p.materials
+                    .iter()
+                    .find(|m| {
+                        m.material == material
+                            && m.operation == operation
+                            && m.thickness_mm == thickness
+                    })
+                    .unwrap_or_else(|| panic!("{}: no {material}", p.id))
+            };
+            let watts = |m: &MaterialSetting| p.optical_power_w * m.power_pct / 100.0;
+            let cut = find("plywood", Operation::Cut, Some(3.0));
+            let per_mm = watts(cut) * f64::from(cut.passes) / (cut.speed_mm_min / 60.0);
+            assert!((2.7..=4.5).contains(&per_mm), "{}: {per_mm} J/mm", p.id);
+            for material in ["plywood", "mdf", "leather", "cardboard", "slate"] {
+                let m = find(material, Operation::Engrave, None);
+                let per_mm2 = watts(m) / (m.speed_mm_min / 60.0 * m.interval_mm);
+                assert!(
+                    (0.35..=1.4).contains(&per_mm2),
+                    "{} {material}: {per_mm2}",
+                    p.id
+                );
+            }
+        }
+    }
+
     #[test]
     fn bad_lists_are_refused() {
         let good = Catalog::built_in();
