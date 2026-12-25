@@ -171,6 +171,19 @@ impl Desk {
             .unwrap();
     }
 
+    /// Clicks a layer of the list, not the same colour at the bottom.
+    fn click_layer(&mut self, name: &str) {
+        use eframe::egui::accesskit::Role;
+        let at = self
+            .harness
+            .get_all_by_role_and_label(Role::Button, name)
+            .map(|n| n.rect().center())
+            .max_by(|a, b| a.x.total_cmp(&b.x))
+            .unwrap();
+        self.click(at);
+        self.steps(3);
+    }
+
     /// Clicks a switch, whose name is also written beside it.
     fn toggle(&mut self, name: &str) {
         use eframe::egui::accesskit::Role;
@@ -1057,4 +1070,113 @@ fn the_preview_plays_to_the_end() {
     desk.steps(240);
     assert!(!desk.harness.state().state.preview.is_playing());
     assert!(desk.harness.query_by_label_contains("0:00 /").is_none());
+}
+
+/// A small sign: its name is engraved, its holes and its edge are cut.
+#[test]
+fn a_click_on_a_layer_offers_to_engrave_or_cut() {
+    let mut desk = Desk::standard("quick");
+    let layer = |desk: &Desk, n: u8| {
+        let shared = desk.harness.state().shared.clone();
+        let w = shared.lock();
+        w.project.layer(LayerId::Cut(n)).unwrap().clone()
+    };
+    let offered =
+        |desk: &Desk, text: &str| desk.harness.query_all_by_label_contains(text).count() > 0;
+    let circle =
+        |x| NewShape::new(LayerId::DEFAULT, ShapeKind::Ellipse { rx: 3.0, ry: 3.0 }).at(x, 60.0);
+    let word = ShapeKind::Text(TextShape {
+        spec: TextSpec {
+            text: "ATELIER".into(),
+            height_mm: 12.0,
+            ..TextSpec::default()
+        },
+        outline: Default::default(),
+    });
+    desk.run(Command::AddShapes {
+        shapes: vec![
+            NewShape::rect(LayerId::DEFAULT, 10.0, 40.0, 110.0, 40.0),
+            circle(18.0),
+            circle(112.0),
+            NewShape::new(LayerId::Cut(1), word).at(28.0, 54.0),
+            NewShape::rect(LayerId::Cut(2), 10.0, 90.0, 20.0, 20.0),
+        ],
+    });
+    // Without a machine, there is nothing to offer yet.
+    desk.click_layer("L01");
+    assert!(offered(&desk, "Choisissez d'abord votre machine"));
+    desk.shot("quick-no-machine");
+    desk.harness.key_press(Key::Escape);
+    desk.steps(3);
+    assert!(!offered(&desk, "Choisissez d'abord votre machine"));
+
+    {
+        let shared = desk.harness.state().shared.clone();
+        shared.lock().apply_profile("sculpfun-icube-3w").unwrap();
+    }
+    desk.steps(3);
+    // The material is asked once, then kept.
+    desk.click_layer("L01");
+    assert!(offered(&desk, "Quel matériau ?"));
+    desk.shot("quick-material");
+    desk.harness.get_by_label("Contreplaqué").click();
+    desk.steps(3);
+    let settings = &desk.harness.state().state.settings;
+    assert_eq!(settings.material.as_deref(), Some("plywood"));
+    assert!(offered(&desk, "Couper 3 mm"));
+    desk.shot("quick");
+    let before = layer(&desk, 1);
+    desk.harness.get_by_label_contains("Graver\n").click();
+    desk.steps(3);
+    let engraved = layer(&desk, 1);
+    assert_eq!(engraved.mode, CutMode::Fill);
+    assert_eq!(
+        (
+            engraved.speed_mm_per_min,
+            engraved.max_power_pct,
+            engraved.passes
+        ),
+        (1800.0, 40.0, 1)
+    );
+    assert!(!offered(&desk, "Couper 3 mm"), "the choice closes the menu");
+
+    desk.click_layer("L00");
+    assert_eq!(desk.harness.state().state.layer, LayerId::DEFAULT);
+    desk.harness.get_by_label_contains("Couper 3 mm").click();
+    desk.steps(3);
+    let cut = layer(&desk, 0);
+    assert_eq!(cut.mode, CutMode::Line);
+    assert_eq!(
+        (cut.speed_mm_per_min, cut.max_power_pct, cut.passes),
+        (360.0, 100.0, 2)
+    );
+    desk.shot("quick-done");
+    // A cut only material says so.
+    desk.harness.state_mut().state.settings.material = Some("mdf".into());
+    desk.click_layer("L02");
+    assert!(offered(&desk, "Pas de réglage connu pour graver"));
+    desk.harness.key_press(Key::Escape);
+    desk.steps(3);
+    desk.ask(Action::Undo);
+    desk.ask(Action::Undo);
+    assert_eq!(layer(&desk, 1), before, "one step each");
+}
+
+/// Engraving a photo must not fill its frame.
+#[test]
+fn a_picture_stays_a_picture_when_it_gets_a_material() {
+    let mut desk = Desk::standard("quick-picture");
+    {
+        let shared = desk.harness.state().shared.clone();
+        shared.lock().apply_profile("sculpfun-icube-3w").unwrap();
+    }
+    desk.harness.state_mut().state.settings.material = Some("slate".into());
+    desk.run(Command::add_image(LayerId::Cut(2), logo(), 65.0, 65.0));
+    desk.click_layer("L02");
+    desk.harness.get_by_label_contains("Graver\n").click();
+    desk.steps(3);
+    let shared = desk.harness.state().shared.clone();
+    let w = shared.lock();
+    let layer = w.project.layer(LayerId::Cut(2)).unwrap();
+    assert_eq!((layer.mode, layer.max_power_pct), (CutMode::Image, 70.0));
 }

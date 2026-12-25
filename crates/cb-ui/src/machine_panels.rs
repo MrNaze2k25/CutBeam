@@ -20,7 +20,7 @@ pub fn report(state: &mut State, result: Result<(), cb_controller::ControllerErr
     }
 }
 
-fn note(ui: &mut Ui, text: &str) {
+pub fn note(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
 }
 
@@ -170,7 +170,7 @@ pub fn frame(state: &mut State, w: &mut Workspace) {
     }
 }
 
-fn material_text(m: &MaterialSetting, lang: Lang) -> String {
+pub fn material_text(m: &MaterialSetting, lang: Lang) -> String {
     let passes = match (m.passes, lang) {
         (1, Lang::Fr) => "passe",
         (1, Lang::En) => "pass",

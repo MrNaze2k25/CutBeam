@@ -6,7 +6,7 @@ use crate::i18n::{dither_name, mode_name};
 use crate::icons::{Icon, IconButton};
 use crate::state::State;
 use crate::widgets::{self, Number, call_it, combo, form, length, number, row, whole};
-use crate::{laser_panels, machine_panels, tune};
+use crate::{laser_panels, machine_panels, quick, tune};
 use cb_core::units::mm_per_min_to_mm_per_sec;
 use cb_core::{Command, CutLayer, CutMode, DitherMode, ImageData, LayerId, ShapeId, ShapeKind};
 use cb_mcp::Workspace;
@@ -93,7 +93,9 @@ fn layers(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         .collect();
     let mut change: Option<CutLayer> = None;
     let mut chosen = None;
+    let mut chips = Vec::new();
     let lang = state.lang();
+    quick::material_menu(ui, state, w);
     egui::Grid::new("layers")
         .num_columns(6)
         .spacing(vec2(7.0, 4.0))
@@ -113,8 +115,12 @@ fn layers(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
             let shown = |l: &&CutLayer| used.contains(&l.id) || l.id == state.layer;
             for layer in w.project.layers.iter().filter(shown) {
                 let active = layer.id == state.layer;
-                if widgets::layer_chip(ui, layer, active, vec2(38.0, 20.0)).clicked() {
+                let chip = widgets::layer_chip(ui, layer, active, vec2(38.0, 20.0));
+                if chip.clicked() {
                     chosen = Some(layer.id);
+                }
+                if !layer.is_guide_layer() {
+                    chips.push((layer.id, chip));
                 }
                 if layer.is_guide_layer() {
                     ui.label(lang.t("Guide", "Guide"));
@@ -153,6 +159,9 @@ fn layers(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     }
     if let Some(layer) = change {
         state.run(w, Command::UpdateLayer { layer });
+    }
+    for (id, chip) in chips {
+        quick::layer_menu(&chip, state, w, id);
     }
     ui.separator();
     if let Some(layer) = w.project.layer(state.layer).cloned() {

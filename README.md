@@ -14,7 +14,7 @@ A laser can blind you and start a fire. Wear goggles made for the wavelength of 
 
 The window is the drawing. Tools are at the left, and small tabs at the right hold the rest:
 
-- **Layers**: speed, power and mode of each colour.
+- **Layers**: speed, power and mode of each colour. Choose your material once, then click a layer: CutBeam offers to engrave or to cut, with the values of your machine.
 - **Laser**: connection, Start, Pause and Stop, time of the job.
 - **Head**: arrows to move the head, and the place where the job starts.
 - **Presets** and **Console**.

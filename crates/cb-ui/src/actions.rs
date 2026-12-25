@@ -669,11 +669,14 @@ pub fn shortcut_of(action: Action, custom: &CustomShortcuts) -> String {
 /// Actions asked with the keyboard in this frame.
 pub fn pressed(ctx: &Context, custom: &CustomShortcuts) -> Vec<Action> {
     let typing = ctx.egui_wants_keyboard_input();
+    let menu = eframe::egui::Popup::is_any_open(ctx);
     let mut list: Vec<(Action, KeyboardShortcut)> = Action::ALL
         .into_iter()
         .filter_map(|a| Some((a, parse_shortcut(&shortcut_of(a, custom))?)))
         // Plain keys belong to the text being typed.
         .filter(|(_, s)| !typing || s.modifiers.command || s.modifiers.alt)
+        // Escape closes an open menu first.
+        .filter(|(_, s)| !menu || s.logical_key != Key::Escape)
         // So do the clipboard and undo keys.
         .filter(|(a, _)| {
             !typing

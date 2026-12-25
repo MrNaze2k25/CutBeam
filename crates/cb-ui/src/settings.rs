@@ -112,6 +112,8 @@ pub struct AppSettings {
     pub jog_speed_mm_min: f64,
     pub catalog_url: String,
 
+    /// Material on the bed, for example `plywood`.
+    pub material: Option<String>,
     /// Material settings saved by the user.
     pub materials: Vec<cb_controller::MaterialSetting>,
     /// Whole layers saved by the user, by name.
@@ -147,6 +149,7 @@ impl Default for AppSettings {
             jog_step_mm: 10.0,
             jog_speed_mm_min: 3000.0,
             catalog_url: String::new(),
+            material: None,
             materials: Vec::new(),
             presets: Vec::new(),
             shortcuts: CustomShortcuts::new(),

@@ -891,7 +891,7 @@ fn presets_bar(ui: &mut Ui, state: &mut State, w: &Workspace, layer: &mut CutLay
 }
 
 /// Values of a preset, with the name and colour of the layer.
-fn from_preset(layer: &CutLayer, preset: &CutLayer) -> CutLayer {
+pub fn from_preset(layer: &CutLayer, preset: &CutLayer) -> CutLayer {
     CutLayer {
         id: layer.id,
         name: layer.name.clone(),

@@ -22,6 +22,7 @@ pub mod making;
 mod nodes;
 mod panels;
 mod preview;
+mod quick;
 mod scene;
 pub mod settings;
 mod settings_window;
