@@ -37,6 +37,7 @@ fn run() -> Result<()> {
         .nth(2)
         .context("dossier du projet")?
         .to_owned();
+    println!("\n2/4 Vérification…");
     let gh = if trial {
         PathBuf::from("gh")
     } else {
@@ -218,9 +219,11 @@ impl Tool {
 
     /// Tests, then the files to download.
     fn build(&self, page: &str, version: Version) -> Result<Vec<PathBuf>> {
-        println!("\nTests…");
+        println!("\n3/4 Tests, plusieurs minutes. Laissez cette fenêtre ouverte…");
+        // Built first, because the quiet tests show nothing meanwhile.
+        self.run("cargo", &["test", "--workspace", "--no-run"])?;
         self.run("cargo", &["test", "--workspace", "--quiet"])?;
-        println!("\nFabrication des fichiers…");
+        println!("\n4/4 Fabrication des fichiers, environ 5 minutes…");
         let status = Command::new("cargo")
             .current_dir(&self.root)
             .args(["run", "--release", "-p", "cb-deploy", "--bin", "package"])
