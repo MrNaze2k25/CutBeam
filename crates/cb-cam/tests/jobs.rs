@@ -661,3 +661,62 @@ fn fill_extras() {
         );
     }
 }
+
+/// The painted part of a square, and nothing else, at its own place.
+#[test]
+fn a_touch_up_burns_only_what_is_painted() {
+    let mut job = Job::new(CutMode::Line);
+    job.rect(LayerId::DEFAULT, 10.0, 10.0, 40.0, 40.0);
+    let whole = to_gcode(&job.toolpath(), &job.options()).unwrap();
+    let mut stroke = Stroke::new(Point::new(20.0, 10.0), 2.0);
+    stroke.extend(Point::new(30.0, 10.0));
+    let options = JobOptions {
+        touch_up: Some(TouchUp {
+            strokes: vec![stroke],
+            cuts_only: true,
+            passes: Some(3),
+        }),
+        ..job.options()
+    };
+    let toolpath = generate_toolpath(&job.project, &options).unwrap();
+    assert_eq!(toolpath.blocks.len(), 3);
+    let read = Reader::run(&to_gcode(&toolpath, &options).unwrap());
+    assert!(same_box(
+        read.bounds(),
+        Rect::new(18.0, 10.0, 32.0, 10.0),
+        0.002
+    ));
+    assert!(close(read.burnt_length, 3.0 * 14.0, 0.01));
+    // From the head, the zero is still the middle of the whole square.
+    let options = JobOptions {
+        start: StartMode::CurrentPosition,
+        ..options
+    };
+    let toolpath = generate_toolpath(&job.project, &options).unwrap();
+    let read = Reader::run(&to_gcode(&toolpath, &options).unwrap());
+    assert!(same_box(
+        read.bounds(),
+        Rect::new(-12.0, -20.0, 2.0, -20.0),
+        0.002
+    ));
+    assert!(Reader::run(&whole).burnt_length > 159.0);
+}
+
+#[test]
+fn a_touch_up_leaves_engravings_alone_when_asked() {
+    let mut job = Job::new(CutMode::Fill);
+    job.rect(LayerId::DEFAULT, 10.0, 10.0, 40.0, 40.0);
+    let touch = |cuts_only, x| JobOptions {
+        touch_up: Some(TouchUp {
+            strokes: vec![Stroke::new(Point::new(x, 30.0), 5.0)],
+            cuts_only,
+            passes: None,
+        }),
+        ..job.options()
+    };
+    let make = |options: JobOptions| generate_toolpath(&job.project, &options);
+    assert_eq!(make(touch(true, 30.0)), Err(CamError::NothingPainted));
+    assert_eq!(make(touch(false, 200.0)), Err(CamError::NothingPainted));
+    let burnt = make(touch(false, 30.0)).unwrap().burn_bounds().unwrap();
+    assert!(same_box(burnt, Rect::new(25.0, 25.0, 35.0, 35.0), 0.2));
+}

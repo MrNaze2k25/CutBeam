@@ -81,6 +81,10 @@ pub enum Icon {
     Picture,
     Box,
     Nest,
+    Brush,
+    Hinge,
+    Check,
+    Price,
 }
 
 struct Pen<'a> {
@@ -644,6 +648,48 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32, accent: 
             p.rect_with(15.0, 3.0, 6.0, 6.0, hot);
             p.rect_with(3.0, 17.0, 9.0, 4.0, hot);
             p.rect(15.0, 12.0, 6.0, 9.0);
+        }
+        Icon::Brush => {
+            p.path(&[(20.0, 3.0), (11.0, 12.0)]);
+            p.path(&[(21.0, 4.0), (13.0, 14.0)]);
+            p.closed(
+                &[
+                    (9.0, 12.0),
+                    (13.0, 15.0),
+                    (11.0, 19.0),
+                    (4.0, 20.0),
+                    (6.5, 14.0),
+                ],
+                hot,
+            );
+        }
+        Icon::Hinge => {
+            p.path(&[(3.0, 21.0), (3.0, 12.0)]);
+            p.arc(12.0, 12.0, 9.0, 180.0, 270.0, ink);
+            p.path(&[(12.0, 3.0), (21.0, 3.0)]);
+            for angle in [188.0_f32, 208.0, 228.0, 248.0, 268.0] {
+                let (s, c) = angle.to_radians().sin_cos();
+                let at = |r: f32| (12.0 + r * c, 12.0 + r * s);
+                p.path_with(&[at(3.5), at(6.5)], hot);
+            }
+        }
+        Icon::Check => {
+            p.rect(4.0, 4.0, 16.0, 17.0);
+            p.path(&[(9.0, 4.0), (9.0, 2.0), (15.0, 2.0), (15.0, 4.0)]);
+            p.path_with(&[(8.0, 13.0), (11.0, 16.0), (16.5, 9.5)], hot);
+        }
+        Icon::Price => {
+            p.closed(
+                &[
+                    (3.0, 3.0),
+                    (12.0, 3.0),
+                    (21.0, 12.0),
+                    (12.0, 21.0),
+                    (3.0, 12.0),
+                ],
+                ink,
+            );
+            p.circle_with(8.0, 8.0, 1.8, hot);
         }
         Icon::Star => {
             let points: Vec<(f32, f32)> = (0..10)

@@ -2,6 +2,7 @@
 
 use crate::actions::{Action, Dialog, Tool};
 use crate::canvas::CanvasState;
+use crate::checks::Checks;
 use crate::dialogs::Dialogs;
 use crate::estimate::Estimates;
 use crate::i18n::{Explain, Lang};
@@ -94,6 +95,7 @@ pub struct State {
     pub dialogs: Dialogs,
     pub preview: PreviewWindow,
     pub job: JobTask,
+    pub checks: Checks,
     pub mcp: Mcp,
     pub updater: Updater,
     /// The running job, or one that was interrupted.
@@ -162,6 +164,7 @@ impl State {
             dialogs: Dialogs::default(),
             preview: PreviewWindow::default(),
             job: JobTask::default(),
+            checks: Checks::default(),
             mcp,
             updater: Updater::default(),
             unfinished: None,
@@ -492,7 +495,11 @@ impl State {
         self.canvas.cancel();
         self.tool = tool;
         self.canvas.node = None;
-        if !matches!(tool, Tool::Select | Tool::Nodes | Tool::Tabs | Tool::Trim) {
+        // The brush works on the job, which may be the selection only.
+        if !matches!(
+            tool,
+            Tool::Select | Tool::Nodes | Tool::Tabs | Tool::Trim | Tool::Retouch
+        ) {
             self.selection.clear();
         }
     }
@@ -517,6 +524,9 @@ impl State {
             }
             Dialog::TextEditor if self.selected_text(w).is_none() => {}
             _ => {
+                if dialog == Dialog::Hinge {
+                    crate::bending::prepare(self, w);
+                }
                 if dialog == Dialog::CircularArray {
                     let bed = w.project.bed.rect().center();
                     self.dialogs.circular.center = [bed.x, bed.y];

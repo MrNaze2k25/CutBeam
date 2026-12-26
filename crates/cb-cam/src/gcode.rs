@@ -173,7 +173,7 @@ impl<'a> Writer<'a> {
 
 pub fn to_gcode(toolpath: &Toolpath, options: &JobOptions) -> Result<String, CamError> {
     options.validate()?;
-    let bounds = toolpath.burn_bounds().ok_or(CamError::NothingToBurn)?;
+    let bounds = toolpath.placed_bounds().ok_or(CamError::NothingToBurn)?;
     let mut w = Writer::new(options, options.program_zero(bounds));
     w.header();
     w.own_lines(&options.start_gcode);

@@ -389,6 +389,7 @@ pub fn job(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     bed_size(ui, state, w);
     ui.separator();
     unfinished::banner(ui, state);
+    crate::retouch::banner(ui, state);
     buttons(ui, state, w, &machine);
     if matches!(machine, ControllerState::Running | ControllerState::Paused) {
         let part = w.controller.progress().fraction();
@@ -400,6 +401,16 @@ pub fn job(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     ui.checkbox(&mut state.job.selection_only, label);
     let full = ui.available_width();
     let half = (full - ui.spacing().item_spacing.x) / 2.0;
+    ui.horizontal(|ui| {
+        let name = lang.t("Vérifier…", "Check…");
+        if wide(ui, name, 28.0, half, true) {
+            state.ask(Action::Show(Dialog::Check));
+        }
+        let name = lang.t("Prix…", "Price…");
+        if wide(ui, name, 28.0, half, true) {
+            state.ask(Action::Show(Dialog::Price));
+        }
+    });
     ui.horizontal(|ui| {
         let name = lang.t("Tous les réglages…", "All settings…");
         if wide(ui, name, 28.0, half, true) {

@@ -17,6 +17,8 @@ pub enum Tool {
     Tabs,
     /// Removes a stretch of outline between two crossings.
     Trim,
+    /// Paints the places to burn again.
+    Retouch,
     Text,
     Measure,
     MoveLaser,
@@ -34,7 +36,12 @@ pub enum Dialog {
     QrCode,
     Trace,
     BoxMaker,
+    /// Slits that let the wood bend.
+    Hinge,
     Nest,
+    /// Looks for problems before starting.
+    Check,
+    Price,
     /// Every setting of the job.
     Tune,
     Rotary,
@@ -116,7 +123,7 @@ const fn info(
 
 impl Action {
     /// Actions that can have a shortcut, in the order of the settings page.
-    pub const ALL: [Action; 71] = [
+    pub const ALL: [Action; 75] = [
         Self::Show(Dialog::Tune),
         Self::New,
         Self::Open,
@@ -168,6 +175,7 @@ impl Action {
         Self::Tool(Tool::Nodes),
         Self::Tool(Tool::Tabs),
         Self::Tool(Tool::Trim),
+        Self::Tool(Tool::Retouch),
         Self::Tool(Tool::Text),
         Self::Tool(Tool::Measure),
         Self::Tool(Tool::MoveLaser),
@@ -181,6 +189,9 @@ impl Action {
         Self::Show(Dialog::QrCode),
         Self::Show(Dialog::Trace),
         Self::Show(Dialog::BoxMaker),
+        Self::Show(Dialog::Hinge),
+        Self::Show(Dialog::Check),
+        Self::Show(Dialog::Price),
         Self::Show(Dialog::Nest),
         Self::Show(Dialog::Rotary),
         Self::Show(Dialog::Bug),
@@ -439,6 +450,13 @@ impl Action {
                     Some(I::Scissors),
                     "Ctrl+K",
                 ),
+                Tool::Retouch => info(
+                    "tool_retouch",
+                    "Repasser ici",
+                    "Burn again here",
+                    Some(I::Brush),
+                    "B",
+                ),
                 Tool::Tabs => info("tool_tabs", "Attaches", "Tabs", Some(I::Tabs), "A"),
                 Tool::Text => info("tool_text", "Texte", "Text", Some(I::Text), "T"),
                 Tool::Measure => info("tool_measure", "Mesurer", "Measure", Some(I::Measure), "M"),
@@ -507,6 +525,27 @@ impl Action {
                     "Créer une boîte…",
                     "Make a box…",
                     Some(I::Box),
+                    "",
+                ),
+                Dialog::Hinge => info(
+                    "hinge",
+                    "Bois pliable…",
+                    "Bending wood…",
+                    Some(I::Hinge),
+                    "",
+                ),
+                Dialog::Check => info(
+                    "check",
+                    "Vérifier le travail…",
+                    "Check the job…",
+                    Some(I::Check),
+                    "",
+                ),
+                Dialog::Price => info(
+                    "price",
+                    "Calculer le prix…",
+                    "Work out the price…",
+                    Some(I::Price),
                     "",
                 ),
                 Dialog::Nest => info(
@@ -605,6 +644,8 @@ impl Action {
                     Dialog::Settings
                         | Dialog::Tune
                         | Dialog::Preview
+                        | Dialog::Check
+                        | Dialog::Price
                         | Dialog::MachineAssistant
                         | Dialog::MaterialTest
                         | Dialog::Rotary

@@ -118,6 +118,7 @@ impl App {
                     w.settings.use_profile(&profile);
                 }
                 self.state.selection.clear();
+                self.state.job.brush.clear();
                 self.state.zoom_to_fit = true;
             }
             Err(e) => self.state.problem(&e),
@@ -183,6 +184,7 @@ impl App {
             AfterSave::New => {
                 new_project(&mut self.shared.lock(), &self.state.settings);
                 self.state.selection.clear();
+                self.state.job.brush.clear();
                 self.state.zoom_to_fit = true;
             }
             AfterSave::Open(Some(path)) => self.open_path(&path),

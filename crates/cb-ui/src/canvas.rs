@@ -92,8 +92,11 @@ pub fn show(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     let painter = ui.painter().with_clip_rect(area);
     painter.rect_filled(area, 0.0, theme::OFF_BED);
     draw_bed(&painter, state, w);
+    crate::retouch::draw_under(&painter, state);
     draw_shapes(ui, &painter, state, w);
+    crate::retouch::draw(&painter, state);
     draw_job_box(&painter, state, w);
+    crate::checks::draw(&painter, state);
     draw_selection(&painter, state, w);
     draw_tool(&painter, state, w);
     draw_head(&painter, state, w);
@@ -252,6 +255,7 @@ fn interact(ui: &Ui, state: &mut State, w: &mut Workspace, response: &Response) 
         Tool::Nodes => node_tool(ui, state, w, response, pointer, origin),
         Tool::Tabs => tab_tool(ui, state, w, response, pointer),
         Tool::Trim => trim_tool(ui, state, w, response, pointer),
+        Tool::Retouch => crate::retouch::tool(ui, state, response, pointer, origin),
         Tool::Text => text_tool(ui, state, w, response, pointer),
         Tool::Measure => measure_tool(ui, state, w, response, pointer, origin),
         Tool::MoveLaser => laser_tool(ui, state, w, response, pointer),
@@ -1378,13 +1382,13 @@ fn draw_tool(painter: &Painter, state: &State, w: &Workspace) {
 /// Where the job will be burnt when it starts from the head, which can be far
 /// from the drawing.
 pub fn job_box(state: &State, w: &Workspace) -> Option<BedRect> {
-    let area = state.estimates.summary()?.job.as_ref().ok()?.area;
+    let estimate = state.estimates.summary()?.job.as_ref().ok()?;
     let options = w.job_options(None);
     if options.start != StartMode::CurrentPosition || options.rotary.is_some() {
         return None;
     }
     let head = w.head()?;
-    Some(area + (head - options.anchor.point(area)))
+    Some(estimate.area + (head - options.anchor.point(estimate.placed)))
 }
 
 fn draw_job_box(painter: &Painter, state: &State, w: &Workspace) {
@@ -1540,6 +1544,10 @@ fn tool_hint(ui: &mut Ui, area: Rect, state: &mut State) {
             "Cliquez sur un trait : la partie en rouge, entre deux croisements, disparaît. Ctrl : ne pas relier le reste.",
             "Click a line: the red part, between two crossings, goes away. Ctrl: do not join the rest.",
         ),
+        Tool::Retouch => state.t(
+            "Peignez ce que le laser doit refaire. Ctrl : enlever un trait.",
+            "Paint what the laser must do again. Ctrl: remove a stroke.",
+        ),
         Tool::Text => state.t("Cliquez pour placer le texte.", "Click to place the text."),
         Tool::Measure => state.t("Glissez entre deux points.", "Drag between two points."),
         Tool::MoveLaser => state.t(
@@ -1571,6 +1579,9 @@ fn tool_hint(ui: &mut Ui, area: Rect, state: &mut State) {
                     ui.checkbox(&mut state.star, star);
                 }
             });
+            if state.tool == Tool::Retouch {
+                ui.horizontal(|ui| crate::retouch::options(ui, state));
+            }
         });
 }
 

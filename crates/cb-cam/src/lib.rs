@@ -4,16 +4,20 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+pub mod check;
 mod fill;
 pub mod gcode;
 mod line;
 pub mod material_test;
 mod options;
+pub mod price;
 mod raster;
 mod resume;
 pub mod stats;
 mod toolpath;
+mod touch_up;
 
+pub use check::{Fix, Issue, IssueKind, Need, check};
 pub use gcode::{GCodeDialect, frame_gcode, to_gcode};
 pub use material_test::MaterialTest;
 pub use options::{
@@ -24,6 +28,7 @@ pub use stats::{JobStats, Timeline};
 pub use toolpath::{
     Block, CutSegment, Dwell, Move, RapidMove, Toolpath, Warning, generate_toolpath,
 };
+pub use touch_up::{Stroke, TouchUp};
 
 /// Moves one job may hold. Beyond it, the settings are almost surely wrong.
 pub const MAX_MOVES: usize = 12_000_000;
@@ -32,6 +37,8 @@ pub const MAX_MOVES: usize = 12_000_000;
 pub enum CamError {
     #[error("there is nothing to burn: no shape on an active layer")]
     NothingToBurn,
+    #[error("the painted area holds nothing to burn again")]
+    NothingPainted,
     #[error(
         "the job is too large: raise the line interval of layer {0} or make the drawing smaller"
     )]

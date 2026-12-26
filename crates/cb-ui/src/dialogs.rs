@@ -2,6 +2,7 @@
 //! assistant, start confirmation, unsaved changes and about.
 
 use crate::actions::{Action, Dialog};
+use crate::bending::{self, HingeForm};
 use crate::feedback::{self, Draft, Topic};
 use crate::i18n::Explain;
 use crate::jobs::Job;
@@ -9,11 +10,12 @@ use crate::machine_panels::{
     choose_profile, confidence_note, connect, port_combo, profile_picker, simulate, stats_grid,
 };
 use crate::making::{self, NestForm, TraceForm};
+use crate::selling::{self, PriceForm};
 use crate::state::{AfterSave, State, Tone};
 use crate::theme;
 use crate::unfinished;
 use crate::widgets::{Number, call_it, form, length, number, row, strong_button, whole};
-use cb_cam::{MaterialTest, StartMode};
+use cb_cam::{MaterialTest, StartMode, Warning};
 use cb_controller::online::{OnlineError, fetch_catalog, search_url};
 use cb_controller::{Catalog, ControllerState, PortInfo};
 use cb_core::boxes::BoxOptions;
@@ -78,7 +80,9 @@ pub struct Dialogs {
     pub qr: QrForm,
     pub trace: TraceForm,
     pub box_options: BoxOptions,
+    pub hinge: HingeForm,
     pub nest: NestForm,
+    pub price: PriceForm,
     pub test: MaterialTest,
     pub assistant: Assistant,
     pub feedback: Draft,
@@ -122,7 +126,9 @@ impl Default for Dialogs {
             },
             trace: TraceForm::default(),
             box_options: BoxOptions::default(),
+            hinge: HingeForm::default(),
             nest: NestForm::default(),
+            price: PriceForm::default(),
             test: MaterialTest::default(),
             assistant: Assistant::default(),
             feedback: Draft::default(),
@@ -168,10 +174,19 @@ impl Dialogs {
 
     /// Escape closes the last window before it reaches the tools.
     pub fn close_with_escape(&mut self, ctx: &egui::Context) {
+        let escape = || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        // Questions come before everything else.
+        if (self.ready.is_some() || self.locate) && !ctx.any_popup_open() {
+            if escape() {
+                self.ready = None;
+                self.locate = false;
+            }
+            return;
+        }
         if self.open.is_empty() || self.capturing.is_some() || ctx.any_popup_open() {
             return;
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if escape() {
             self.open.pop();
         }
     }
@@ -192,6 +207,9 @@ fn title(dialog: Dialog, state: &State) -> String {
 }
 
 pub fn show(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
+    if !state.dialogs.is_open(Dialog::Check) {
+        crate::checks::closed(state);
+    }
     for dialog in state.dialogs.open.clone() {
         let mut open = true;
         let screen = ctx.content_rect();
@@ -203,13 +221,20 @@ pub fn show(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
             _ => vec2(360.0, 120.0),
         };
         let fixed = matches!(dialog, Dialog::Settings | Dialog::Tune);
+        // The checks point at the drawing: do not hide it.
+        let (place, pivot) = if dialog == Dialog::Check {
+            let corner = state.view.area.left_top() + vec2(12.0, 12.0);
+            (corner, egui::Align2::LEFT_TOP)
+        } else {
+            (screen.center(), egui::Align2::CENTER_CENTER)
+        };
         let mut window = egui::Window::new(title(dialog, state))
             .id(egui::Id::unique(("dialog", dialog)))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_pos(screen.center())
-            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(place)
+            .pivot(pivot)
             .constrain(true)
             .default_width(size.x)
             .max_height(screen.height() - 60.0);
@@ -242,7 +267,10 @@ fn content(ui: &mut Ui, dialog: Dialog, state: &mut State, w: &mut Workspace) {
         Dialog::QrCode => qr(ui, state, w),
         Dialog::Trace => making::trace_window(ui, state, w),
         Dialog::BoxMaker => making::box_window(ui, state, w),
+        Dialog::Hinge => bending::window(ui, state, w),
         Dialog::Nest => making::nest_window(ui, state, w),
+        Dialog::Check => crate::checks::window(ui, state, w),
+        Dialog::Price => selling::window(ui, state, w),
         Dialog::Resume => unfinished::window(ui, state, w),
         Dialog::TextEditor => text_editor(ui, state, w),
         Dialog::Bug | Dialog::Idea | Dialog::Review => {
@@ -582,6 +610,7 @@ fn material_test(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                     options,
                     gcode,
                     intervals: std::collections::HashMap::new(),
+                    issues: Vec::new(),
                 })
             });
         match result {
@@ -800,9 +829,25 @@ fn confirm_start(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
         ui.set_width(400.0);
         ui.heading(lang.t("Démarrer le travail ?", "Start the job?"));
         stats_grid(ui, state, &job.stats);
+        let warn = |ui: &mut Ui, text: String| {
+            ui.add(egui::Label::new(RichText::new(text).color(theme::AMBER)).wrap());
+        };
+        // The checks already tell what the other warnings say.
+        let told = !job.issues.is_empty();
         for warning in &job.toolpath.warnings {
-            let text = RichText::new(warning.explain(lang)).color(theme::AMBER);
-            ui.add(egui::Label::new(text).wrap());
+            if !told || *warning == Warning::LongerThanTurn {
+                warn(ui, warning.explain(lang));
+            }
+        }
+        for issue in job.issues.iter().take(4) {
+            warn(ui, issue.kind.explain(lang));
+        }
+        if told && ui.button(lang.t("Voir et corriger…", "Look and fix…")).clicked() {
+            state.dialogs.open(Dialog::Check);
+            choice = Some(false);
+        }
+        if let Some(text) = crate::retouch::summary(state, job.stats.estimated_duration_sec) {
+            warn(ui, text);
         }
         if job.options.start == StartMode::CurrentPosition
             && job.options.rotary.is_none()
@@ -856,7 +901,7 @@ fn confirm_start(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
 /// Free space that a job started from the head needs.
 fn room_around(job: &Job, lang: crate::i18n::Lang) -> Option<String> {
     let work = job.toolpath.work_bounds()?;
-    let head = job.options.anchor.point(job.toolpath.burn_bounds()?);
+    let head = job.options.anchor.point(job.toolpath.placed_bounds()?);
     let mm = |v: f64| v.max(0.0).ceil();
     let (left, right) = (mm(head.x - work.x0), mm(work.x1 - head.x));
     let (front, rear) = (mm(head.y - work.y0), mm(work.y1 - head.y));

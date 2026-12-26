@@ -94,6 +94,7 @@ impl Explain for CamError {
         }
         match self {
             Self::NothingToBurn => "Rien à graver : aucune forme sur un calque actif.".into(),
+            Self::NothingPainted => "Aucun trait à refaire dans la zone peinte.".into(),
             Self::TooLarge(layer) => format!(
                 "Travail trop lourd. Augmentez l'intervalle du calque {layer} ou réduisez le dessin."
             ),

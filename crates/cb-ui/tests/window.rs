@@ -268,7 +268,9 @@ fn every_screen_draws() {
             Dialog::CircularArray,
             Dialog::QrCode,
             Dialog::BoxMaker,
+            Dialog::Hinge,
             Dialog::Nest,
+            Dialog::Price,
             Dialog::MaterialTest,
             Dialog::MachineAssistant,
             Dialog::Bug,
@@ -1179,4 +1181,200 @@ fn a_picture_stays_a_picture_when_it_gets_a_material() {
     let w = shared.lock();
     let layer = w.project.layer(LayerId::Cut(2)).unwrap();
     assert_eq!((layer.mode, layer.max_power_pct), (CutMode::Image, 80.0));
+}
+
+/// Paints over one side of a square: only that side is burnt again.
+#[test]
+fn the_brush_burns_a_place_again() {
+    let mut desk = Desk::standard("retouch");
+    desk.run(Command::add(NewShape::rect(
+        LayerId::DEFAULT,
+        50.0,
+        50.0,
+        100.0,
+        80.0,
+    )));
+    let estimate = |app: &App| {
+        let summary = app.state.estimates.summary()?;
+        let stats = &summary.job.as_ref().ok()?.stats;
+        (!app.state.estimates.is_late()).then_some(stats.cut_distance_mm)
+    };
+    desk.wait(|app| estimate(app).is_some());
+    assert!((estimate(desk.harness.state()).unwrap() - 360.0).abs() < 0.1);
+    desk.ask(Action::Tool(Tool::Retouch));
+    desk.shot("retouch-0");
+    let (from, to) = (desk.at(80.0, 50.0), desk.at(120.0, 50.0));
+    desk.drag(from, to);
+    assert_eq!(desk.shapes(), 1, "painting does not change the drawing");
+    desk.wait(|app| estimate(app).is_some_and(|mm| mm < 100.0));
+    // 40 mm of stroke, and the round ends of a brush of 8 mm.
+    let mm = estimate(desk.harness.state()).unwrap();
+    assert!((mm - 48.0).abs() < 1.0, "{mm}");
+    desk.shot("retouch-1");
+    desk.ask(Action::Show(Dialog::Preview));
+    desk.wait(|app| !app.state.job_is_busy());
+    desk.shot("retouch-preview");
+    desk.ask(Action::Show(Dialog::Preview));
+    desk.connect();
+    desk.harness.state_mut().state.dialogs.locate = false;
+    desk.steps(3);
+    desk.harness.get_by_label("Démarrer").click();
+    desk.wait(|app| app.state.dialogs.ready.is_some());
+    desk.shot("retouch-start");
+    assert!(
+        desk.harness
+            .query_by_label_contains("seule la zone peinte")
+            .is_some()
+    );
+    desk.harness.key_press(Key::Escape);
+    desk.steps(3);
+    desk.harness
+        .get_by_label("Revenir au travail entier")
+        .click();
+    desk.wait(|app| estimate(app).is_some_and(|mm| mm > 350.0));
+    assert!(!desk.harness.state().state.job.brush.is_on());
+}
+
+#[test]
+fn a_new_project_forgets_the_painted_places() {
+    let mut desk = Desk::standard("retouch-new");
+    desk.ask(Action::Tool(Tool::Retouch));
+    let at = desk.at(80.0, 50.0);
+    desk.click(at);
+    assert!(desk.harness.state().state.job.brush.is_on());
+    desk.ask(Action::New);
+    assert!(!desk.harness.state().state.job.brush.is_on());
+}
+
+/// On the user's kind of machine: too few passes for the sheet.
+#[test]
+fn a_cut_that_would_not_go_through_is_told() {
+    let mut desk = Desk::standard("weak");
+    {
+        let shared = desk.harness.state().shared.clone();
+        let mut w = shared.lock();
+        let id = w
+            .catalog
+            .profiles
+            .iter()
+            .find(|p| p.model.contains("iCube") && p.model.contains('3'))
+            .map(|p| p.id.clone())
+            .unwrap();
+        w.apply_profile(&id).unwrap();
+    }
+    desk.harness.state_mut().state.settings.material = Some("plywood".into());
+    let mut layer = cb_core::CutLayer::new(LayerId::DEFAULT);
+    (layer.speed_mm_per_min, layer.max_power_pct) = (180.0, 100.0);
+    desk.run(Command::UpdateLayer { layer });
+    desk.run(Command::add(NewShape::rect(
+        LayerId::DEFAULT,
+        20.0,
+        20.0,
+        50.0,
+        30.0,
+    )));
+    desk.ask(Action::Show(Dialog::Check));
+    let ready = |app: &App| !app.state.checks.is_busy() && app.state.checks.issues().is_some();
+    desk.wait(ready);
+    desk.shot("check-weak");
+    // One pass set, four in the table of this machine for 3 mm.
+    desk.harness.get_by_label("Corriger").click();
+    desk.steps(3);
+    desk.wait(ready);
+    let shared = desk.harness.state().shared.clone();
+    let passes = shared
+        .lock()
+        .project
+        .layer(LayerId::DEFAULT)
+        .unwrap()
+        .passes;
+    assert_eq!(passes, 4);
+    assert_eq!(desk.harness.state().state.checks.issues(), Some(&[][..]));
+}
+
+#[test]
+fn problems_are_found_before_starting_and_fixed() {
+    let mut desk = Desk::standard("checks");
+    for _ in 0..2 {
+        desk.run(Command::add(NewShape::rect(
+            LayerId::DEFAULT,
+            50.0,
+            50.0,
+            100.0,
+            80.0,
+        )));
+    }
+    let open = cb_core::kurbo::BezPath::from_svg("M200 50 h40 v40 h-40 v-39.7").unwrap();
+    desk.run(Command::add(NewShape::path(LayerId::DEFAULT, open)));
+    desk.connect();
+    desk.harness.state_mut().state.dialogs.locate = false;
+    desk.steps(3);
+    desk.harness.get_by_label("Démarrer").click();
+    desk.wait(|app| app.state.dialogs.ready.is_some());
+    desk.shot("check-start");
+    desk.harness.get_by_label("Voir et corriger…").click();
+    desk.steps(3);
+    assert!(desk.harness.state().state.dialogs.ready.is_none());
+    let count = |app: &App| app.state.checks.issues().map(<[_]>::len);
+    desk.wait(|app| count(app) == Some(2) && !app.state.checks.is_busy());
+    desk.shot("check-1");
+    desk.harness.get_by_label("Tout corriger").click();
+    desk.wait(|app| count(app) == Some(0) && !app.state.checks.is_busy());
+    assert_eq!(desk.shapes(), 2);
+    desk.shot("check-2");
+    assert!(desk.harness.query_by_label("Rien à signaler.").is_some());
+}
+
+#[test]
+fn a_hinge_comes_with_its_plate() {
+    let mut desk = Desk::standard("hinge");
+    desk.ask(Action::Show(Dialog::Hinge));
+    desk.harness
+        .state_mut()
+        .state
+        .dialogs
+        .hinge
+        .options
+        .radius_mm = 20.0;
+    desk.steps(3);
+    desk.shot("hinge");
+    desk.harness.get_by_label("Prendre ce rayon").click();
+    desk.steps(3);
+    desk.harness.get_by_label("Créer").click();
+    desk.steps(3);
+    assert_eq!(desk.shapes(), 2);
+    desk.shot("hinge-made");
+    // The slits come before the outline, or the plate would fall first.
+    desk.ask(Action::Show(Dialog::Check));
+    desk.wait(|app| !app.state.checks.is_busy() && app.state.checks.issues().is_some());
+    assert_eq!(desk.harness.state().state.checks.issues(), Some(&[][..]));
+    // Inside a chosen shape, the slits take its size.
+    desk.ask(Action::Show(Dialog::Hinge));
+    let width = desk.harness.state().state.dialogs.hinge.options.width_mm;
+    assert!((width - 80.0).abs() < 0.01, "{width}");
+}
+
+#[test]
+fn the_price_follows_the_drawing() {
+    let mut desk = Desk::standard("price");
+    desk.run(Command::add(NewShape::rect(
+        LayerId::DEFAULT,
+        20.0,
+        20.0,
+        200.0,
+        90.0,
+    )));
+    desk.harness.state_mut().state.settings.sheets.insert(
+        String::new(),
+        cb_cam::price::Sheet {
+            price: 10.0,
+            ..Default::default()
+        },
+    );
+    desk.steps(2);
+    desk.wait(|app| !app.state.estimates.is_late());
+    desk.ask(Action::Show(Dialog::Price));
+    desk.shot("price");
+    // A tenth of a sheet at 10, with 10 % lost.
+    assert!(desk.harness.query_by_label("1.10 €").is_some());
 }

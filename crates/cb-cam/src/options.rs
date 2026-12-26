@@ -1,6 +1,6 @@
 //! Job settings, and the change from bed to machine coordinates.
 
-use crate::{CamError, GCodeDialect};
+use crate::{CamError, GCodeDialect, TouchUp};
 use cb_core::kurbo::{Point, Rect};
 use cb_core::{BedConfig, Origin, ShapeId};
 use serde::{Deserialize, Serialize};
@@ -154,6 +154,8 @@ pub struct JobOptions {
     pub bed: BedConfig,
     /// Burn these shapes only.
     pub only: Option<Vec<ShapeId>>,
+    /// Burn only what the user painted, where the whole job was.
+    pub touch_up: Option<TouchUp>,
     /// Go back to the machine origin, or to the start point, at the end.
     pub return_home: bool,
     /// Go to this place of the bed at the end instead.
@@ -185,6 +187,7 @@ impl JobOptions {
             acceleration_mm_s2: 500.0,
             bed,
             only: None,
+            touch_up: None,
             return_home: true,
             park: None,
             inner_first: true,
@@ -213,6 +216,11 @@ impl JobOptions {
         }
         if self.park.is_some_and(|p| !p.iter().all(|v| v.is_finite())) {
             return Err(CamError::BadOption("park"));
+        }
+        if let Some(touch) = &self.touch_up
+            && !(!touch.strokes.is_empty() && touch.strokes.iter().all(|s| s.is_valid()))
+        {
+            return Err(CamError::BadOption("touch_up"));
         }
         if !self.bed.is_valid() {
             return Err(CamError::BadOption("bed"));

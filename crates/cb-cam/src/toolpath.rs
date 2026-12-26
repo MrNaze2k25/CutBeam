@@ -1,7 +1,7 @@
 //! Laser moves, in bed coordinates.
 
 use crate::options::{JobOptions, LayerOrder, StartMode};
-use crate::{CamError, MAX_MOVES, fill, line, raster};
+use crate::{CamError, MAX_MOVES, fill, line, raster, touch_up};
 use cb_core::geom::{FillRule, Polyline, Region, flatten};
 use cb_core::kurbo::{Point, Rect};
 use cb_core::shape::Leaf;
@@ -92,6 +92,8 @@ pub enum Warning {
 pub struct Toolpath {
     pub blocks: Vec<Block>,
     pub warnings: Vec<Warning>,
+    /// Box of the whole job, when only a part of it is burnt again.
+    pub whole: Option<Rect>,
 }
 
 impl Toolpath {
@@ -116,6 +118,12 @@ impl Toolpath {
     /// Box around the burnt parts.
     pub fn burn_bounds(&self) -> Option<Rect> {
         self.bounds_where(Move::is_burning)
+    }
+
+    /// Box that places the job under the head. It stays the same when a part
+    /// is burnt again, so that it lands on the first one.
+    pub fn placed_bounds(&self) -> Option<Rect> {
+        self.whole.or_else(|| self.burn_bounds())
     }
 
     /// Box around everything done at working speed, run-ups included.
@@ -234,6 +242,14 @@ pub fn generate_toolpath(project: &Project, options: &JobOptions) -> Result<Tool
         work.layer.validate()?;
         add_layer(&mut toolpath, work, options, &mut at)?;
     }
+    if let Some(touch) = &options.touch_up {
+        toolpath.whole = toolpath.burn_bounds();
+        if toolpath.whole.is_none() {
+            return Err(CamError::NothingToBurn);
+        }
+        let start = options.zero_on_bed();
+        touch_up::keep_painted(&mut toolpath, touch, project, start)?;
+    }
     finish(toolpath, options)
 }
 
@@ -291,7 +307,7 @@ fn add_layer(
         CutMode::Fill | CutMode::OffsetFill if layer.outline => line::prepare(&lines, &plain),
         _ => Vec::new(),
     };
-    for pass in 1..=layer.passes {
+    for pass in 1..=touch_up::passes(layer.passes, options.touch_up.as_ref()) {
         let budget = MAX_MOVES.saturating_sub(toolpath.move_count());
         let mut builder = Builder::new(layer, *at, budget);
         for leaf in &work.leaves {

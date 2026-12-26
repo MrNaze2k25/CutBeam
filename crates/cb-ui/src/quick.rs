@@ -16,7 +16,10 @@ use eframe::egui::{self, FontId, Popup, PopupCloseBehavior, Response, Ui, text::
 const WIDTH: f32 = 250.0;
 
 /// The user's own settings, then the ones of the machine.
-fn settings<'a>(state: &'a State, w: &'a Workspace) -> impl Iterator<Item = &'a MaterialSetting> {
+pub fn settings<'a>(
+    state: &'a State,
+    w: &'a Workspace,
+) -> impl Iterator<Item = &'a MaterialSetting> {
     let shared = w.profile().map_or(&[][..], |p| &p.materials[..]);
     state.settings.materials.iter().chain(shared)
 }

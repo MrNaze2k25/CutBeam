@@ -111,8 +111,8 @@ pub struct PreviewWindow {
     pub open: bool,
     job: Option<Job>,
     problem: Option<String>,
-    /// Revision of the project the job was computed from.
-    revision: Option<u64>,
+    /// Drawing and painted places the job was computed from.
+    revision: Option<(u64, u64)>,
     time: f64,
     playing: bool,
     speed: f64,
@@ -163,15 +163,20 @@ impl PreviewWindow {
     }
 }
 
+/// Changes with the drawing and with the painted places.
+fn revision(state: &State, w: &Workspace) -> (u64, u64) {
+    (w.registry.revision(), state.job.brush.revision)
+}
+
 pub fn show(ctx: &egui::Context, state: &mut State, w: &Workspace) {
     if !state.preview.open {
         return;
     }
-    let revision = w.registry.revision();
+    let revision = revision(state, w);
     if state.preview.revision != Some(revision) && !state.job.is_busy() {
         state.preview.revision = Some(revision);
         let selection = state.selection.clone();
-        state.job.start(w, &selection, Purpose::Preview);
+        state.job.start(w, &selection, Purpose::Preview, None);
     }
     let mut open = true;
     let screen = ctx.content_rect();
@@ -220,7 +225,7 @@ fn side(ui: &mut Ui, state: &mut State, w: &Workspace) {
     if ui.checkbox(&mut state.job.selection_only, label).changed() {
         state.preview.revision = None;
     }
-    if state.preview.revision != Some(w.registry.revision()) {
+    if state.preview.revision != Some(revision(state, w)) {
         ui.weak(state.t("Mise à jour…", "Updating…"));
     }
 }

@@ -10,6 +10,7 @@
 pub mod boxes;
 pub mod command;
 pub mod geom;
+pub mod hinge;
 pub mod image;
 pub mod layer;
 pub mod nest;

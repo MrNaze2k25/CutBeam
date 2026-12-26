@@ -75,6 +75,7 @@ pub fn menu(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                         A::Tool(Tool::Nodes),
                         A::Tool(Tool::Tabs),
                         A::Tool(Tool::Trim),
+                        A::Tool(Tool::Retouch),
                         A::Tool(Tool::Text),
                         A::Tool(Tool::Measure),
                     ],
@@ -93,6 +94,7 @@ pub fn menu(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                     &[
                         A::Show(Dialog::Trace),
                         A::Show(Dialog::BoxMaker),
+                        A::Show(Dialog::Hinge),
                         A::Show(Dialog::Nest),
                     ],
                 ],
@@ -122,6 +124,10 @@ pub fn menu(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                 &[
                     &[
                         A::Show(Dialog::Tune),
+                        A::Show(Dialog::Check),
+                        A::Show(Dialog::Price),
+                    ],
+                    &[
                         A::Show(Dialog::MachineAssistant),
                         A::Show(Dialog::MaterialTest),
                         A::Show(Dialog::Rotary),
@@ -732,6 +738,7 @@ const TOOLS: [(&str, &str, &[NamedTool]); 4] = [
         "Make",
         &[
             (Action::Show(Dialog::BoxMaker), "Boîte", "Box", 0),
+            (Action::Show(Dialog::Hinge), "Bois pliable", "Hinge", 0),
             (Action::Show(Dialog::Trace), "Image en tracé", "Trace", 1),
             (Action::Show(Dialog::Nest), "Ranger", "Nest", 0),
             (Action::Show(Dialog::QrCode), "Code QR", "QR code", 0),
@@ -740,12 +747,15 @@ const TOOLS: [(&str, &str, &[NamedTool]); 4] = [
     (
         "Machine",
         "Machine",
-        &[(
-            Action::Tool(Tool::MoveLaser),
-            "Placer la tête",
-            "Move the head",
-            0,
-        )],
+        &[
+            (
+                Action::Tool(Tool::MoveLaser),
+                "Placer la tête",
+                "Move the head",
+                0,
+            ),
+            (Action::Tool(Tool::Retouch), "Repasser ici", "Burn again", 0),
+        ],
     ),
 ];
 
@@ -976,5 +986,6 @@ pub fn state_color(state: &ControllerState) -> egui::Color32 {
 /// Starts the computation that ends with a file or with the machine.
 pub fn compute(state: &mut State, w: &Workspace, purpose: Purpose) {
     let selection = state.selection.clone();
-    state.job.start(w, &selection, purpose);
+    let need = (purpose == Purpose::Start).then(|| crate::checks::need(state, w));
+    state.job.start(w, &selection, purpose, need);
 }

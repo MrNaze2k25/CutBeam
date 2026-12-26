@@ -3,9 +3,9 @@
 use crate::jobs::Background;
 use crate::state::State;
 use crate::theme;
-use cb_cam::{CamError, JobOptions, JobStats, Warning, generate_toolpath};
+use cb_cam::{CamError, JobOptions, JobStats, Move, Warning, generate_toolpath};
 use cb_core::geom::flatten;
-use cb_core::kurbo::Rect;
+use cb_core::kurbo::{Point, Rect};
 use cb_core::{LayerId, Project, ShapeId, ShapeKind};
 use cb_mcp::{JobSettings, Workspace};
 use eframe::egui::{Color32, Context};
@@ -21,6 +21,8 @@ struct Key {
     revision: u64,
     settings: JobSettings,
     only: Option<Vec<ShapeId>>,
+    /// Changes with the painted places.
+    brush: u64,
 }
 
 pub struct Outline {
@@ -34,6 +36,12 @@ pub struct Estimate {
     pub stats: JobStats,
     /// Everything done at working speed, on the bed.
     pub area: Rect,
+    /// Everything burnt.
+    pub burnt: Rect,
+    /// Box that goes under the head.
+    pub placed: Rect,
+    /// What a touch-up burns again.
+    pub burnt_lines: Vec<[Point; 2]>,
     pub warnings: Vec<Warning>,
 }
 
@@ -92,9 +100,19 @@ fn outlines(project: &Project) -> Vec<Outline> {
 fn compute(project: &Project, options: &JobOptions) -> Summary {
     let job = generate_toolpath(project, options).and_then(|toolpath| {
         let area = toolpath.work_bounds().ok_or(CamError::NothingToBurn)?;
+        let burnt = toolpath.burn_bounds().unwrap_or(area);
+        let retouched = toolpath.moves().filter(|_| options.touch_up.is_some());
+        let burnt_lines = retouched
+            .filter(|m| m.is_burning() && matches!(m, Move::Cut(_)))
+            .map(|m| m.ends().into())
+            .take(MAX_POINTS)
+            .collect();
         Ok(Estimate {
             stats: JobStats::compute(&toolpath, options),
             area,
+            burnt,
+            placed: toolpath.placed_bounds().unwrap_or(burnt),
+            burnt_lines,
             warnings: toolpath.warnings,
         })
     });
@@ -109,12 +127,12 @@ pub fn refresh(ctx: &Context, state: &mut State, w: &Workspace) {
     if let Some(result) = state.estimates.task.poll() {
         state.estimates.last = Some(result);
     }
-    let only =
-        (state.job.selection_only && !state.selection.is_empty()).then(|| state.selection.clone());
+    let options = state.job.options(w, &state.selection);
     let key = Key {
         revision: w.registry.revision(),
         settings: w.settings.clone(),
-        only: only.clone(),
+        only: options.only.clone(),
+        brush: state.job.brush.revision,
     };
     let known = state
         .estimates
@@ -137,7 +155,7 @@ pub fn refresh(ctx: &Context, state: &mut State, w: &Workspace) {
     if !left.is_zero() && !fresh {
         return ctx.request_repaint_after(left);
     }
-    let (project, options) = (w.project.clone(), w.job_options(only));
+    let project = w.project.clone();
     state
         .estimates
         .task

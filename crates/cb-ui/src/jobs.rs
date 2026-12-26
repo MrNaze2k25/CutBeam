@@ -1,7 +1,11 @@
 //! Toolpaths computed in the background, so that large pictures do not freeze
 //! the window.
 
-use cb_cam::{CamError, JobOptions, JobStats, Timeline, Toolpath, generate_toolpath, to_gcode};
+use crate::retouch::Brush;
+use cb_cam::{
+    CamError, Issue, JobOptions, JobStats, Need, Timeline, Toolpath, check, generate_toolpath,
+    to_gcode,
+};
 use cb_core::{CutMode, LayerId, ShapeId};
 use cb_mcp::Workspace;
 use eframe::egui::Context;
@@ -16,6 +20,8 @@ pub struct Job {
     pub gcode: String,
     /// Distance between the sweeps of each layer, or `None` for outlines.
     pub intervals: HashMap<LayerId, f64>,
+    /// What deserves a look before starting.
+    pub issues: Vec<Issue>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,13 +39,16 @@ pub struct JobTask {
     waiting: Option<(Purpose, Receiver<Answer>)>,
     /// Burn only the selected shapes.
     pub selection_only: bool,
+    /// Burn only what was painted.
+    pub brush: Brush,
     /// G-code waiting for a file name.
     pub export: Option<String>,
 }
 
 impl Job {
-    fn compute(project: &cb_core::Project, options: JobOptions) -> Answer {
+    fn compute(project: &cb_core::Project, options: JobOptions, need: Option<Need>) -> Answer {
         let toolpath = generate_toolpath(project, &options)?;
+        let issues = need.map_or_else(Vec::new, |need| check(project, &options, &toolpath, &need));
         let gcode = to_gcode(&toolpath, &options)?;
         let timeline = Timeline::new(&toolpath, &options);
         let stats = JobStats::new(&toolpath, &timeline);
@@ -55,19 +64,35 @@ impl Job {
                 .filter(|l| l.mode != CutMode::Line)
                 .map(|l| (l.id, l.interval_mm))
                 .collect(),
+            issues,
         })
     }
 }
 
 impl JobTask {
-    pub fn start(&mut self, w: &Workspace, selection: &[ShapeId], purpose: Purpose) {
+    /// Settings of the next job, limited to what the user chose.
+    pub fn options(&self, w: &Workspace, selection: &[ShapeId]) -> JobOptions {
         let only = (self.selection_only && !selection.is_empty()).then(|| selection.to_vec());
-        let options = w.job_options(only);
+        JobOptions {
+            touch_up: self.brush.touch_up(),
+            ..w.job_options(only)
+        }
+    }
+
+    /// With `need`, also looks for problems.
+    pub fn start(
+        &mut self,
+        w: &Workspace,
+        selection: &[ShapeId],
+        purpose: Purpose,
+        need: Option<Need>,
+    ) {
+        let options = self.options(w, selection);
         let project = w.project.clone();
         let (sender, receiver) = channel();
         std::thread::spawn(move || {
             // Nobody listens any more when a newer job replaced this one.
-            let _ = sender.send(Job::compute(&project, options));
+            let _ = sender.send(Job::compute(&project, options, need));
         });
         self.waiting = Some((purpose, receiver));
     }

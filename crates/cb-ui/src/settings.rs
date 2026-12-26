@@ -2,10 +2,12 @@
 
 use crate::actions::CustomShortcuts;
 use crate::i18n::Lang;
+use cb_cam::price::{Rates, Sheet};
 use cb_core::DitherMode;
 use cb_core::units::{inch_to_mm, mm_to_inch};
 use cb_mcp::{JobSettings, Permissions};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Address of the project page, set when the program is built for release.
@@ -114,6 +116,12 @@ pub struct AppSettings {
 
     /// Material on the bed, for example `plywood`.
     pub material: Option<String>,
+    /// Thickness of the sheet on the bed.
+    pub sheet_mm: f64,
+    /// Price and size of a sheet, by material.
+    pub sheets: BTreeMap<String, Sheet>,
+    pub rates: Rates,
+    pub currency: String,
     /// Material settings saved by the user.
     pub materials: Vec<cb_controller::MaterialSetting>,
     /// Whole layers saved by the user, by name.
@@ -150,6 +158,10 @@ impl Default for AppSettings {
             jog_speed_mm_min: 3000.0,
             catalog_url: String::new(),
             material: None,
+            sheet_mm: 3.0,
+            sheets: BTreeMap::new(),
+            rates: Rates::default(),
+            currency: "€".to_owned(),
             materials: Vec::new(),
             presets: Vec::new(),
             shortcuts: CustomShortcuts::new(),
@@ -198,6 +210,7 @@ impl AppSettings {
             20.0,
             f64::from(base.handle_px),
         ) as f32;
+        self.sheet_mm = keep(self.sheet_mm, 0.1, 100.0, base.sheet_mm);
         self.grid_mm = keep(self.grid_mm, 0.1, 1000.0, base.grid_mm);
         self.job.tolerance_mm = keep(self.job.tolerance_mm, 0.001, 1.0, base.job.tolerance_mm);
         self.picture_dpi = keep(self.picture_dpi, 10.0, 5000.0, base.picture_dpi);

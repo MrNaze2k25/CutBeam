@@ -23,16 +23,16 @@ use eframe::egui::{
 /// Points drawn in a small view. More would only slow the window down.
 const MAX_DRAWN: usize = 80_000;
 
-fn note(ui: &mut Ui, text: &str) {
+pub fn note(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
 }
 
-fn warn(ui: &mut Ui, text: &str) {
+pub fn warn(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(theme::AMBER)).wrap());
 }
 
 /// White page that shows `bounds`, Y up, with the way to the screen.
-fn page(
+pub fn page(
     ui: &mut Ui,
     height: f32,
     bounds: Rect,

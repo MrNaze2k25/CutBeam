@@ -32,6 +32,7 @@ A machine does not know where its head is when it is switched on. With limit swi
 - Has 24 cut layers and two guide layers that never reach the laser.
 - Turns a picture into outlines to cut or fill.
 - Makes finger-jointed boxes from their sizes and the thickness of the sheet.
+- Makes slits that let wood bend, from the thickness and the angle, and warns when the bend is too tight.
 - Packs parts on the bed to save material, with small parts inside the holes of others.
 - Follows outlines, fills areas in sweeps or rings, and engraves photos with five kinds of dithering. Kerf compensation keeps parts at their drawn size.
 - Has settings for clean cuts: lead-in, overcut, pierce time, dashes, a lower head at each pass, and your own G-code before and after the job.
@@ -39,6 +40,9 @@ A machine does not know where its head is when it is switched on. With limit swi
 - Talks to GRBL, grblHAL, FluidNC and Marlin controllers over USB serial, and includes a simulator so you can try everything without a machine.
 - Engraves round objects with a rotary attachment, chuck or rollers, plugged in place of the Y motor.
 - Resumes a job after a power cut, a pulled cable or a stop.
+- Burns a place again: paint where the cut did not go through, and only that part is done.
+- Checks the job before it starts (lines drawn twice, open outlines, cuts too weak for the sheet, thin parts) and fixes most problems in one click.
+- Works out a selling price from the sheet, the laser time, your work and your margin.
 - Prints serial numbers, dates and CSV columns in texts.
 
 Projects are saved as `.cutbeam` files, which are plain JSON.
