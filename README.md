@@ -30,13 +30,19 @@ A machine does not know where its head is when it is switched on. With limit swi
 - Draws lines, rectangles, ellipses, polygons, stars, text and QR codes, with node editing, tabs, offsets, welding, subtraction and arrays. Scissors remove the part of a line between two crossings.
 - Opens SVG, DXF, PNG, JPG and BMP files. Exports SVG, DXF and G-code.
 - Has 24 cut layers and two guide layers that never reach the laser.
+- Looks at a photo and offers settings that keep its light, its shadows and its details, shown burnt on the material you chose.
+- Reads the photo of a material test, finds the best square and keeps its speed and power.
+- Has ready-made models: sign, key ring, coaster, gift tag, medal, bookmark, house number, pet tag. Type the text, get the drawing.
+- Makes a series from a table and a folder: each piece gets its own texts and its own photo or logo.
 - Turns a picture into outlines to cut or fill.
 - Makes finger-jointed boxes from their sizes and the thickness of the sheet.
 - Makes slits that let wood bend, from the thickness and the angle, and warns when the bend is too tight.
 - Packs parts on the bed to save material, with small parts inside the holes of others.
 - Follows outlines, fills areas in sweeps or rings, and engraves photos with five kinds of dithering. Kerf compensation keeps parts at their drawn size.
 - Has settings for clean cuts: lead-in, overcut, pierce time, dashes, a lower head at each pass, and your own G-code before and after the job.
-- Plays the job in a preview, with the estimated time.
+- Plays the job in a preview, with the estimated time, as a drawing or as burnt wood.
+- Keeps a history of the jobs, to make one again, and reminds you to clean the lens.
+- Remembers your leftover sheets and packs a drawing in the one that fits best.
 - Talks to GRBL, grblHAL, FluidNC and Marlin controllers over USB serial, and includes a simulator so you can try everything without a machine.
 - Engraves round objects with a rotary attachment, chuck or rollers, plugged in place of the Y motor.
 - Resumes a job after a power cut, a pulled cable or a stop.

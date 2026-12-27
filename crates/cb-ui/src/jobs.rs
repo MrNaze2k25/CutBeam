@@ -22,6 +22,8 @@ pub struct Job {
     pub intervals: HashMap<LayerId, f64>,
     /// What deserves a look before starting.
     pub issues: Vec<Issue>,
+    /// Name in the history, when it is not the one of the project.
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +67,7 @@ impl Job {
                 .map(|l| (l.id, l.interval_mm))
                 .collect(),
             issues,
+            title: None,
         })
     }
 }

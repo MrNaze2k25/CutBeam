@@ -271,6 +271,11 @@ fn every_screen_draws() {
             Dialog::Hinge,
             Dialog::Nest,
             Dialog::Price,
+            Dialog::Models,
+            Dialog::Series,
+            Dialog::Stock,
+            Dialog::History,
+            Dialog::ReadTest,
             Dialog::MaterialTest,
             Dialog::MachineAssistant,
             Dialog::Bug,
@@ -1377,4 +1382,329 @@ fn the_price_follows_the_drawing() {
     desk.shot("price");
     // A tenth of a sheet at 10, with 10 % lost.
     assert!(desk.harness.query_by_label("1.10 €").is_some());
+}
+
+/// A machine and a material, like the ones of a real user.
+fn icube(desk: &mut Desk) {
+    let shared = desk.harness.state().shared.clone();
+    shared.lock().apply_profile("sculpfun-icube-3w").unwrap();
+    let state = &mut desk.harness.state_mut().state;
+    state.settings.material = Some("plywood".into());
+    state.zoom_to_fit = true;
+    desk.steps(3);
+}
+
+/// Dark photo of a ball lit from one side, as a file.
+fn photo_file(desk: &Desk, name: &str) -> PathBuf {
+    let picture = image::GrayImage::from_fn(1600, 1200, |x, y| {
+        let (dx, dy) = ((x as f32 - 800.0) / 450.0, (y as f32 - 600.0) / 450.0);
+        let inside = 1.0 - dx * dx - dy * dy;
+        let light = if inside > 0.0 {
+            let side = (inside.sqrt() - dx * 0.8 - dy * 0.5).max(0.0) * 0.5;
+            side + 0.03 * ((x as f32 * 0.2).sin() * (y as f32 * 0.17).cos())
+        } else {
+            0.12 + 0.05 * y as f32 / 1200.0
+        };
+        image::Luma([(light.clamp(0.0, 1.0) * 110.0 + 8.0) as u8])
+    });
+    let path = desk.folder.join(name);
+    picture.save(&path).unwrap();
+    path
+}
+
+#[test]
+fn a_photo_is_looked_at_and_set() {
+    let mut desk = Desk::standard("photo");
+    icube(&mut desk);
+    // The first layer is already used by a cut.
+    desk.run(Command::add(NewShape::rect(
+        LayerId::DEFAULT,
+        5.0,
+        5.0,
+        120.0,
+        120.0,
+    )));
+    let path = photo_file(&desk, "portrait.png");
+    desk.harness.state_mut().import_all(&[path]);
+    desk.steps(3);
+    assert!(desk.harness.state().state.dialogs.is_open(Dialog::Photo));
+    desk.wait(|app| app.state.dialogs.photo.is_ready());
+    desk.shot("photo");
+    desk.harness.get_by_label("Contrasté").click();
+    desk.steps(3);
+    desk.wait(|app| app.state.dialogs.photo.is_ready());
+    desk.shot("photo-strong");
+    desk.harness.get_by_label("Naturel").click();
+    desk.steps(3);
+    desk.harness.get_by_label("Appliquer").click();
+    desk.steps(3);
+    assert!(!desk.harness.state().state.dialogs.is_open(Dialog::Photo));
+    let shared = desk.harness.state().shared.clone();
+    let project = shared.lock().project.clone();
+    let shape = project.shapes().last().unwrap().clone();
+    let ShapeKind::Image(image) = &shape.kind else {
+        panic!("the photo is still a picture");
+    };
+    // Larger than the bed at first.
+    assert!(image.width_mm <= 117.1 && image.stretch && image.gamma > 0.5);
+    assert_ne!(shape.layer, LayerId::DEFAULT);
+    let layer = project.layer(shape.layer).unwrap();
+    assert_eq!(layer.mode, CutMode::Image);
+    // The table says 1450 mm/min at 80 % for a filled shape.
+    assert_eq!(
+        (layer.speed_mm_per_min, layer.max_power_pct),
+        (1813.0, 80.0)
+    );
+    assert_eq!(project.layer(LayerId::DEFAULT).unwrap().mode, CutMode::Line);
+    desk.harness.state_mut().state.settings.burnt_view = true;
+    desk.ask(Action::Show(Dialog::Preview));
+    desk.wait(|app| !app.state.job_is_busy());
+    desk.steps(3);
+    desk.shot("preview-burnt");
+}
+
+/// The photo of a burnt test gives a setting that comes first afterwards.
+#[test]
+fn a_test_photo_gives_a_setting() {
+    let mut desk = Desk::standard("readtest");
+    icube(&mut desk);
+    let test = cb_cam::MaterialTest::default();
+    let step = test.cell_mm + test.gap_mm;
+    let picture = image::GrayImage::from_fn(1400, 1200, |x, y| {
+        let light = 210.0 - f64::from(x) * 0.05;
+        // 14 pixels for a millimetre, the first square at the lower left.
+        let (u, v) = ((f64::from(x) - 300.0) / 14.0, (950.0 - f64::from(y)) / 14.0);
+        let (column, row) = ((u / step).floor(), (v / step).floor());
+        let square = (0.0..5.0).contains(&column)
+            && (0.0..5.0).contains(&row)
+            && u - column * step < test.cell_mm
+            && v - row * step < test.cell_mm;
+        let dark = if square {
+            let (power, speed) = test.values(column as u32, row as u32);
+            0.8 * (1.0 - (-power / speed * 45.0).exp())
+        } else {
+            0.0
+        };
+        image::Luma([(light * (1.0 - dark)) as u8])
+    });
+    let path = desk.folder.join("test.png");
+    picture.save(&path).unwrap();
+    desk.ask(Action::Show(Dialog::ReadTest));
+    let ctx = desk.harness.ctx.clone();
+    cb_ui::test_photo::load(&ctx, &mut desk.harness.state_mut().state, path);
+    desk.wait(|app| app.state.dialogs.read.is_ready());
+    desk.shot("read-test");
+    assert!(
+        desk.harness
+            .query_by_label_contains("Carrés trouvés")
+            .is_some()
+    );
+    desk.harness.get_by_label("Photos").click();
+    desk.steps(3);
+    desk.harness
+        .get_by_label("Enregistrer et régler L00")
+        .click();
+    desk.steps(3);
+    let app = desk.harness.state();
+    let kept = app.state.settings.materials.clone();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].name_fr, "Contreplaqué, photo, mon test");
+    let project = app.shared.lock().project.clone();
+    let layer = project.layer(LayerId::DEFAULT).unwrap();
+    assert_eq!(layer.speed_mm_per_min, kept[0].speed_mm_min);
+    desk.click_layer("L00");
+    desk.shot("read-test-menu");
+    assert!(
+        desk.harness
+            .query_by_label_contains("Graver une photo (mon test)")
+            .is_some()
+    );
+}
+
+#[test]
+fn models_make_a_drawing_with_its_layers() {
+    let mut desk = Desk::standard("models");
+    icube(&mut desk);
+    desk.ask(Action::Show(Dialog::Models));
+    desk.shot("models-sign");
+    for (name, label) in [
+        ("keyring", "Porte-clés"),
+        ("medal", "Médaille"),
+        ("tag", "Étiquette cadeau"),
+    ] {
+        desk.harness.get_by_label(label).click();
+        desk.steps(3);
+        desk.shot(&format!("models-{name}"));
+    }
+    desk.harness.get_by_label("Créer").click();
+    desk.steps(4);
+    let shared = desk.harness.state().shared.clone();
+    let project = shared.lock().project.clone();
+    assert!(project.shapes().len() >= 4);
+    let all = project.bounds(&[]).unwrap();
+    assert!(project.bed.rect().contains_rect(all), "{all:?}");
+    let cut = project.layer(LayerId::DEFAULT).unwrap();
+    let engrave = project.layer(LayerId::Cut(1)).unwrap();
+    assert_eq!((cut.mode, cut.passes), (CutMode::Line, 4));
+    assert_eq!(
+        (engrave.mode, engrave.speed_mm_per_min),
+        (CutMode::Fill, 1450.0)
+    );
+    desk.shot("models-made");
+    desk.ask(Action::Show(Dialog::Check));
+    desk.wait(|app| !app.state.checks.is_busy() && app.state.checks.issues().is_some());
+    assert_eq!(desk.harness.state().state.checks.issues(), Some(&[][..]));
+}
+
+#[test]
+fn a_table_and_a_folder_make_a_series() {
+    let mut desk = Desk::standard("series");
+    let first = photo_file(&desk, "ana.png");
+    photo_file(&desk, "bob.png");
+    let folder = first.parent().unwrap().to_owned();
+    let row = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
+    desk.run(Command::SetVariables {
+        variables: cb_core::VariableData {
+            csv: vec![
+                row("nom", "photo"),
+                row("Ana", "ana.png"),
+                row("Bob", "bob.png"),
+                row("Cléo", "absente.png"),
+            ],
+            ..Default::default()
+        },
+    });
+    let mut layer = cb_core::CutLayer::new(LayerId::Cut(1));
+    layer.mode = CutMode::Image;
+    let text = ShapeKind::Text(TextShape {
+        spec: TextSpec {
+            text: "{csv:1}".into(),
+            height_mm: 6.0,
+            ..TextSpec::default()
+        },
+        outline: Default::default(),
+    });
+    desk.run(Command::Batch {
+        commands: vec![
+            Command::UpdateLayer { layer },
+            Command::add(NewShape::rect(LayerId::DEFAULT, 10.0, 10.0, 80.0, 40.0)),
+            Command::add(NewShape::new(LayerId::Cut(1), text).at(15.0, 20.0)),
+            Command::add_image(
+                LayerId::Cut(1),
+                ImageData::new(40, 30, 0.8, vec![128; 1200]).unwrap(),
+                68.0,
+                30.0,
+            ),
+        ],
+    });
+    desk.ask(Action::SelectAll);
+    desk.ask(Action::Show(Dialog::Series));
+    desk.harness.state_mut().state.dialogs.series.folder = folder;
+    desk.steps(3);
+    desk.shot("series");
+    desk.harness.get_by_label("Créer la série").click();
+    desk.steps(2);
+    desk.wait(|app| !app.state.dialogs.series.is_busy());
+    desk.steps(3);
+    let project = desk.harness.state().shared.lock().project.clone();
+    assert_eq!((project.pages.len(), project.active_page), (2, 1));
+    assert_eq!(project.shapes().len(), 9);
+    desk.shot("series-made");
+    assert!(
+        desk.harness
+            .query_by_label_contains("Images introuvables : absente.png")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_job_can_be_made_again_from_the_history() {
+    let mut desk = Desk::standard("history");
+    desk.run(Command::add(NewShape::rect(
+        LayerId::DEFAULT,
+        20.0,
+        20.0,
+        4.0,
+        4.0,
+    )));
+    desk.connect();
+    desk.harness.state_mut().state.dialogs.locate = false;
+    desk.steps(3);
+    desk.harness.get_by_label("Démarrer").click();
+    desk.wait(|app| app.state.dialogs.ready.is_some());
+    // The button of the question is at the left of the one of the panel.
+    let start = desk
+        .harness
+        .get_all_by_label("Démarrer")
+        .map(|n| n.rect().center())
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    desk.click(start);
+    desk.wait(|app| {
+        let jobs = app.state.history.jobs();
+        jobs.first()
+            .is_some_and(|j| j.end == cb_ui::history::End::Done)
+    });
+    let job = desk.harness.state().state.history.jobs()[0].clone();
+    assert!(job.simulated && job.layers.len() == 1);
+    desk.ask(Action::Show(Dialog::History));
+    let copy = desk
+        .folder
+        .join("history")
+        .join(format!("{}.cutbeam", job.id));
+    let end = Instant::now() + Duration::from_secs(10);
+    while !copy.exists() {
+        assert!(Instant::now() < end, "no copy of the project");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    desk.steps(2);
+    desk.shot("history");
+    // An empty bed, then the same job again.
+    let shared = desk.harness.state().shared.clone();
+    shared.lock().undo();
+    let revision = shared.lock().registry.revision();
+    shared.lock().saved_revision = revision;
+    desk.steps(3);
+    assert_eq!(desk.shapes(), 0);
+    desk.harness.get_by_label("Refaire").click();
+    desk.steps(5);
+    assert_eq!(desk.shapes(), 1);
+    let path = shared.lock().path.clone();
+    assert_eq!(path, None, "a save must not change the history");
+}
+
+#[test]
+fn leftovers_are_kept_and_filled() {
+    let mut desk = Desk::standard("stock");
+    icube(&mut desk);
+    for i in 0..3 {
+        desk.run(Command::add(NewShape::rect(
+            LayerId::DEFAULT,
+            5.0 + 30.0 * f64::from(i),
+            60.0,
+            20.0,
+            20.0,
+        )));
+    }
+    desk.ask(Action::Show(Dialog::Stock));
+    desk.harness
+        .get_by_label("Mesurer ce qui restera après ce dessin")
+        .click();
+    desk.steps(2);
+    desk.harness.get_by_label("Garder cette chute").click();
+    desk.steps(3);
+    let kept = desk.harness.state().state.settings.offcuts.clone();
+    assert_eq!((kept[0].width_mm, kept[0].height_mm), (130.0, 57.0));
+    desk.shot("stock");
+    desk.harness.get_by_label("Ranger dedans").click();
+    desk.steps(2);
+    desk.wait(|app| !app.state.dialogs.stock.is_busy());
+    desk.steps(3);
+    let project = desk.harness.state().shared.lock().project.clone();
+    assert_eq!(project.shapes().len(), 4);
+    for s in project.shapes() {
+        let b = s.bounding_box();
+        assert!(b.x1 <= 130.01 && b.y1 <= 57.01, "{b:?}");
+    }
+    desk.shot("stock-packed");
 }

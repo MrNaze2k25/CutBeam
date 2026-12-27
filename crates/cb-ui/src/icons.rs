@@ -85,6 +85,9 @@ pub enum Icon {
     Hinge,
     Check,
     Price,
+    Photo,
+    Models,
+    Series,
 }
 
 struct Pen<'a> {
@@ -690,6 +693,23 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32, accent: 
                 ink,
             );
             p.circle_with(8.0, 8.0, 1.8, hot);
+        }
+        Icon::Photo => {
+            p.rect(3.0, 6.0, 18.0, 14.0);
+            p.path(&[(8.0, 6.0), (9.5, 3.5), (14.5, 3.5), (16.0, 6.0)]);
+            p.circle_with(12.0, 13.0, 4.0, hot);
+        }
+        Icon::Models => {
+            p.rect(3.0, 6.0, 18.0, 12.0);
+            p.circle(6.5, 12.0, 1.2);
+            p.path_with(&[(11.0, 9.5), (17.0, 9.5)], hot);
+            p.path_with(&[(14.0, 9.5), (14.0, 15.0)], hot);
+        }
+        Icon::Series => {
+            p.rect(3.0, 3.0, 8.0, 8.0);
+            p.rect_with(13.0, 3.0, 8.0, 8.0, hot);
+            p.rect_with(3.0, 13.0, 8.0, 8.0, hot);
+            p.rect(13.0, 13.0, 8.0, 8.0);
         }
         Icon::Star => {
             let points: Vec<(f32, f32)> = (0..10)

@@ -8,6 +8,7 @@ use crate::icons::{Icon, IconButton};
 use crate::jobs::{Job, Purpose, duration_text};
 use crate::machine_panels::stats_grid;
 use crate::state::State;
+use crate::surface::Surface;
 use crate::theme;
 use cb_cam::Move;
 use cb_core::kurbo::{Point, Rect as BedRect};
@@ -17,11 +18,54 @@ use eframe::egui::{
     TextureOptions, Ui, pos2, vec2,
 };
 
+/// Width of a burnt line.
+const LINE_MM: f64 = 0.15;
 const TRAVEL: Color32 = Color32::from_rgb(0xF2, 0xA6, 0x9C);
+
+/// Heat received by each pixel, and what it does to the material.
+struct Burnt {
+    surface: Surface,
+    watts: f64,
+    /// In joules for a square millimetre.
+    heat: Vec<f32>,
+}
+
+impl Burnt {
+    /// Shares the heat between the four nearest pixels, or thin rows would
+    /// draw a pattern that is not on the wood.
+    fn add(&mut self, at: (f64, f64), heat: f32, mm: f32, image: &mut ColorImage) {
+        let [w, h] = image.resolution();
+        let (left, top) = (at.0.floor(), at.1.floor());
+        let (u, v) = ((at.0 - left) as f32, (at.1 - top) as f32);
+        for (dx, dy, part) in [
+            (0.0, 0.0, (1.0 - u) * (1.0 - v)),
+            (1.0, 0.0, u * (1.0 - v)),
+            (0.0, 1.0, (1.0 - u) * v),
+            (1.0, 1.0, u * v),
+        ] {
+            let (x, y) = (left + dx, top + dy);
+            if x < 0.0 || y < 0.0 || x >= w as f64 || y >= h as f64 {
+                continue;
+            }
+            let index = y as usize * w + x as usize;
+            self.heat[index] += heat * part;
+            let shade = Self::shade(self.heat[index]);
+            let color = self.surface.color(x as f32 * mm, y as f32 * mm, shade);
+            image.pixels_mut()[index] = color;
+        }
+    }
+
+    /// Darkest shade reached for a heat: engravings use 0.4 to 1.4 J/mm².
+    fn shade(heat: f32) -> f32 {
+        1.0 - (-3.2 * heat).exp()
+    }
+}
 
 /// Picture of the bed with the first `done` moves on it.
 struct Plot {
     image: ColorImage,
+    /// Shows the burnt material instead of a drawing.
+    burnt: Option<Burnt>,
     bed: BedRect,
     travel: bool,
     done: usize,
@@ -29,13 +73,35 @@ struct Plot {
 }
 
 impl Plot {
-    fn new(size: [usize; 2], bed: BedRect, travel: bool) -> Self {
-        Self {
+    fn new(size: [usize; 2], bed: BedRect, travel: bool, look: Option<(Surface, f64)>) -> Self {
+        let mut plot = Self {
             image: ColorImage::filled(size, Color32::WHITE),
+            burnt: look.map(|(surface, watts)| Burnt {
+                surface,
+                watts,
+                heat: vec![0.0; size[0] * size[1]],
+            }),
             bed,
             travel,
             done: 0,
             texture: None,
+        };
+        plot.clear();
+        plot
+    }
+
+    /// The bed before the job.
+    fn clear(&mut self) {
+        self.done = 0;
+        let width = self.image.resolution()[0].max(1);
+        let mm = (self.bed.width() / width as f64) as f32;
+        let Some(burnt) = &mut self.burnt else {
+            return self.image.pixels_mut().fill(Color32::WHITE);
+        };
+        burnt.heat.fill(0.0);
+        for (i, pixel) in self.image.pixels_mut().iter_mut().enumerate() {
+            let (x, y) = ((i % width) as f32 * mm, (i / width) as f32 * mm);
+            *pixel = burnt.surface.color(x, y, 0.0);
         }
     }
 
@@ -55,7 +121,7 @@ impl Plot {
                 let level = 200.0 - f64::from(c.power_pct) * 2.0;
                 Color32::from_gray(level.clamp(0.0, 200.0) as u8)
             }
-            _ if self.travel => TRAVEL,
+            _ if self.travel && self.burnt.is_none() => TRAVEL,
             _ => return,
         };
         let (from, to) = m.ends();
@@ -69,6 +135,16 @@ impl Plot {
         let cover = width_mm.map_or(1.0, |mm| {
             (length * (mm * pixels_per_mm).min(1.0)).clamp(0.0, 1.0) as f32
         });
+        // Heat of this move on the pixels it covers.
+        let heat = self.burnt.as_ref().map_or(0.0, |b| {
+            let Move::Cut(c) = m else {
+                return 0.0;
+            };
+            let speed = (f64::from(c.speed_mm_min) / 60.0).max(1e-6);
+            let on_line = b.watts * f64::from(c.power_pct) / 100.0 / speed;
+            (on_line / width_mm.unwrap_or(LINE_MM).max(0.01)) as f32 * cover
+        });
+        let mm = (1.0 / pixels_per_mm) as f32;
         for i in 0..=steps {
             let t = f64::from(i) / f64::from(steps);
             let x = a.0 + (b.0 - a.0) * t;
@@ -76,7 +152,12 @@ impl Plot {
             if x < 0.0 || y < 0.0 || x >= w as f64 || y >= h as f64 {
                 continue;
             }
-            let pixel = &mut self.image.pixels_mut()[y as usize * w + x as usize];
+            if let Some(b) = &mut self.burnt {
+                b.add((x - 0.5, y - 0.5), heat, mm, &mut self.image);
+                continue;
+            }
+            let index = y as usize * w + x as usize;
+            let pixel = &mut self.image.pixels_mut()[index];
             // Travel lines stay behind the burnt ones.
             if color == TRAVEL {
                 if *pixel == Color32::WHITE {
@@ -96,8 +177,7 @@ impl Plot {
     fn advance(&mut self, moves: &[(&Move, Option<f64>)], until: usize) -> bool {
         let changed = until != self.done || self.texture.is_none();
         if until < self.done {
-            self.image.pixels_mut().fill(Color32::WHITE);
-            self.done = 0;
+            self.clear();
         }
         for (m, width) in &moves[self.done..until] {
             self.draw(m, *width);
@@ -217,6 +297,27 @@ fn side(ui: &mut Ui, state: &mut State, w: &Workspace) {
         }
     }
     ui.separator();
+    let label = state.t("Bois brûlé", "Burnt material");
+    let mut burnt = state.settings.burnt_view;
+    if ui.checkbox(&mut burnt, label).changed() {
+        state.settings.burnt_view = burnt;
+        state.preview.plot = None;
+    }
+    if burnt {
+        let known = w.profile().is_some() && state.settings.material.is_some();
+        let text = if known {
+            state.t(
+                "Simulation d'après la puissance, la vitesse et le matériau.",
+                "Simulation from the power, the speed and the material.",
+            )
+        } else {
+            state.t(
+                "Choisissez la machine et le matériau pour un rendu plus juste.",
+                "Choose the machine and the material for a truer look.",
+            )
+        };
+        ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+    }
     let label = state.t("Voir les déplacements", "Show travel moves");
     if ui.checkbox(&mut state.preview.travel, label).changed() {
         state.preview.plot = None;
@@ -311,6 +412,10 @@ fn plate(ui: &mut Ui, state: &mut State, w: &Workspace) {
             theme::TEXT,
         );
     };
+    let look = state.settings.burnt_view.then(|| {
+        let watts = w.profile().map_or(5.0, |p| p.optical_power_w);
+        (Surface::of(state.settings.material.as_deref()), watts)
+    });
     let p = &mut state.preview;
     let Some(job) = &p.job else {
         match &p.problem {
@@ -333,12 +438,12 @@ fn plate(ui: &mut Ui, state: &mut State, w: &Workspace) {
         (size.x * dots).round().clamp(2.0, 4096.0) as usize,
         (size.y * dots).round().clamp(2.0, 4096.0) as usize,
     ];
-    let fits = p
-        .plot
-        .as_ref()
-        .is_some_and(|plot| plot.image.resolution() == pixels && plot.bed == bed);
+    let fits = p.plot.as_ref().is_some_and(|plot| {
+        let shown = plot.burnt.as_ref().map(|b| (b.surface, b.watts));
+        plot.image.resolution() == pixels && plot.bed == bed && shown == look
+    });
     if !fits {
-        p.plot = Some(Plot::new(pixels, bed, p.travel));
+        p.plot = Some(Plot::new(pixels, bed, p.travel, look));
     }
     let Some(plot) = &mut p.plot else {
         return;
@@ -412,7 +517,7 @@ mod tests {
         };
         let list = [cut(0.0, 4.0), cut(6.0, 1e9)];
         let moves: Vec<(&Move, Option<f64>)> = list.iter().map(|m| (m, None)).collect();
-        let mut plot = Plot::new([100, 100], BedRect::new(0.0, 0.0, 10.0, 10.0), true);
+        let mut plot = Plot::new([100, 100], BedRect::new(0.0, 0.0, 10.0, 10.0), true, None);
         let dark = |p: &Plot| {
             p.image
                 .pixels()

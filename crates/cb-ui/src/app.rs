@@ -112,7 +112,11 @@ impl App {
         let mut w = self.shared.lock();
         match cb_io::load_project_from_file(path) {
             Ok(project) => {
-                w.replace_project(project, Some(path.to_owned()));
+                let copy = self.state.history.owns(path);
+                w.replace_project(project, (!copy).then(|| path.to_owned()));
+                if copy {
+                    crate::history::opened(&mut self.state);
+                }
                 // The settings follow the machine of the project.
                 if let Some(profile) = w.profile().cloned() {
                     w.settings.use_profile(&profile);
@@ -122,6 +126,19 @@ impl App {
                 self.state.zoom_to_fit = true;
             }
             Err(e) => self.state.problem(&e),
+        }
+    }
+
+    /// A single photo is looked at right away, to offer its settings.
+    pub fn import_all(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            self.import_path(path);
+        }
+        if let [path] = paths
+            && ImportKind::from_path(path) == Some(ImportKind::Picture)
+            && !self.state.selection.is_empty()
+        {
+            self.state.ask(Action::Show(Dialog::Photo));
         }
     }
 
@@ -141,6 +158,17 @@ impl App {
         }
         let mut w = self.shared.lock();
         let bed = w.project.bed.rect();
+        for shape in &mut imported.shapes {
+            // Photos of a phone are much larger than the bed.
+            if let ShapeKind::Image(image) = &mut shape.kind {
+                let room =
+                    (bed.width() * 0.9 / image.width_mm).min(bed.height() * 0.9 / image.height_mm);
+                if room < 1.0 {
+                    image.width_mm *= room;
+                    image.height_mm *= room;
+                }
+            }
+        }
         let Some(bounds) = imported.bounds() else {
             return;
         };
@@ -340,9 +368,7 @@ impl App {
                     .file_dialog()
                     .add_filter("SVG, DXF, PNG, JPG, BMP", &ImportKind::EXTENSIONS)
                     .pick_files();
-                for path in files.unwrap_or_default() {
-                    self.import_path(&path);
-                }
+                self.import_all(&files.unwrap_or_default());
             }
             Action::ExportSvg => {
                 let text = cb_io::svg::export(&self.shared.lock().project);
@@ -412,8 +438,23 @@ impl App {
     /// File choices asked by the panels, and files dropped on the window.
     fn open_waiting_dialogs(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        for file in dropped {
-            self.import_path(file.path());
+        let dropped: Vec<PathBuf> = dropped.iter().map(|f| f.path().to_owned()).collect();
+        self.import_all(&dropped);
+        if std::mem::take(&mut self.state.dialogs.read.wants_file)
+            && let Some(path) = self
+                .file_dialog()
+                .add_filter("JPG, PNG, BMP", &["jpg", "jpeg", "png", "bmp"])
+                .pick_file()
+        {
+            crate::test_photo::load(ctx, &mut self.state, path);
+        }
+        if std::mem::take(&mut self.state.dialogs.series.wants_folder)
+            && let Some(folder) = self.file_dialog().pick_folder()
+        {
+            self.state.dialogs.series.folder = folder;
+        }
+        if let Some(next) = self.state.open_next.take() {
+            self.guarded(next);
         }
         if std::mem::take(&mut self.state.dialogs.wants_csv) {
             self.load_csv();
@@ -446,7 +487,10 @@ impl App {
     fn follow_machine(&mut self) {
         let mut w = self.shared.lock();
         unfinished::follow(&mut self.state, &w);
+        crate::history::follow(&mut self.state, &w);
         making::receive_nesting(&mut self.state, &mut w);
+        crate::models::receive(&mut self.state, &mut w);
+        crate::stock::receive(&mut self.state, &mut w);
         let finished = w.controller.finished_jobs();
         if finished != self.finished_jobs {
             self.finished_jobs = finished;

@@ -10,8 +10,12 @@ use crate::machine_panels::{
     choose_profile, confidence_note, connect, port_combo, profile_picker, simulate, stats_grid,
 };
 use crate::making::{self, NestForm, TraceForm};
+use crate::models::{self, ModelForm, SeriesForm};
+use crate::photo::{self, PhotoForm};
 use crate::selling::{self, PriceForm};
 use crate::state::{AfterSave, State, Tone};
+use crate::stock::{self, StockForm};
+use crate::test_photo::{self, ReadForm};
 use crate::theme;
 use crate::unfinished;
 use crate::widgets::{Number, call_it, form, length, number, row, strong_button, whole};
@@ -83,6 +87,11 @@ pub struct Dialogs {
     pub hinge: HingeForm,
     pub nest: NestForm,
     pub price: PriceForm,
+    pub photo: PhotoForm,
+    pub read: ReadForm,
+    pub models: ModelForm,
+    pub series: SeriesForm,
+    pub stock: StockForm,
     pub test: MaterialTest,
     pub assistant: Assistant,
     pub feedback: Draft,
@@ -129,6 +138,11 @@ impl Default for Dialogs {
             hinge: HingeForm::default(),
             nest: NestForm::default(),
             price: PriceForm::default(),
+            photo: PhotoForm::default(),
+            read: ReadForm::default(),
+            models: ModelForm::default(),
+            series: SeriesForm::default(),
+            stock: StockForm::default(),
             test: MaterialTest::default(),
             assistant: Assistant::default(),
             feedback: Draft::default(),
@@ -271,6 +285,12 @@ fn content(ui: &mut Ui, dialog: Dialog, state: &mut State, w: &mut Workspace) {
         Dialog::Nest => making::nest_window(ui, state, w),
         Dialog::Check => crate::checks::window(ui, state, w),
         Dialog::Price => selling::window(ui, state, w),
+        Dialog::Photo => photo::window(ui, state, w),
+        Dialog::ReadTest => test_photo::window(ui, state, w),
+        Dialog::Models => models::models_window(ui, state, w),
+        Dialog::Series => models::series_window(ui, state, w),
+        Dialog::History => crate::history::window(ui, state, w),
+        Dialog::Stock => stock::window(ui, state, w),
         Dialog::Resume => unfinished::window(ui, state, w),
         Dialog::TextEditor => text_editor(ui, state, w),
         Dialog::Bug | Dialog::Idea | Dialog::Review => {
@@ -590,6 +610,7 @@ fn material_test(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         if !start && !export {
             return;
         }
+        state.settings.last_test = Some(test.clone());
         // In the middle of the bed, or as near as it fits.
         let center = w.project.bed.rect().center();
         let options = w.job_options(None);
@@ -611,6 +632,7 @@ fn material_test(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                     gcode,
                     intervals: std::collections::HashMap::new(),
                     issues: Vec::new(),
+                    title: Some(lang.t("Test de matériau", "Material test").to_owned()),
                 })
             });
         match result {
@@ -619,6 +641,10 @@ fn material_test(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
             Err(e) => state.problem(&e),
         }
     });
+    let label = lang.t("Lire la photo du test…", "Read the photo of the test…");
+    if ui.button(label).clicked() {
+        state.ask(Action::Show(Dialog::ReadTest));
+    }
     if !ready {
         ui.weak(lang.t(
             "Connectez une machine pour lancer le test d'ici.",
@@ -892,7 +918,10 @@ fn confirm_start(ctx: &egui::Context, state: &mut State, w: &mut Workspace) {
     match choice {
         None => state.dialogs.ready = Some(job),
         Some(true) => {
-            unfinished::start(state, w, job.gcode);
+            if unfinished::start(state, w, job.gcode) {
+                let name = job.title;
+                crate::history::begin(state, w, name.as_deref());
+            }
         }
         Some(false) => {}
     }

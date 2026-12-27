@@ -34,6 +34,18 @@ pub enum Dialog {
     GridArray,
     CircularArray,
     QrCode,
+    /// Finds the best settings of a photo.
+    Photo,
+    /// Reads the photo of a material test.
+    ReadTest,
+    /// Objects ready to make.
+    Models,
+    /// One piece per row of a table.
+    Series,
+    /// Jobs done.
+    History,
+    /// Leftover pieces of sheet.
+    Stock,
     Trace,
     BoxMaker,
     /// Slits that let the wood bend.
@@ -123,7 +135,7 @@ const fn info(
 
 impl Action {
     /// Actions that can have a shortcut, in the order of the settings page.
-    pub const ALL: [Action; 75] = [
+    pub const ALL: [Action; 81] = [
         Self::Show(Dialog::Tune),
         Self::New,
         Self::Open,
@@ -187,6 +199,12 @@ impl Action {
         Self::Show(Dialog::GridArray),
         Self::Show(Dialog::CircularArray),
         Self::Show(Dialog::QrCode),
+        Self::Show(Dialog::Photo),
+        Self::Show(Dialog::ReadTest),
+        Self::Show(Dialog::Models),
+        Self::Show(Dialog::Series),
+        Self::Show(Dialog::History),
+        Self::Show(Dialog::Stock),
         Self::Show(Dialog::Trace),
         Self::Show(Dialog::BoxMaker),
         Self::Show(Dialog::Hinge),
@@ -513,6 +531,42 @@ impl Action {
                     "Alt+C",
                 ),
                 Dialog::QrCode => info("qr_code", "Code QR…", "QR code…", Some(I::QrCode), "Alt+Q"),
+                Dialog::Photo => info(
+                    "photo",
+                    "Photo : réglage automatique…",
+                    "Photo: automatic settings…",
+                    Some(I::Photo),
+                    "",
+                ),
+                Dialog::ReadTest => info(
+                    "read_test",
+                    "Lire la photo d'un test…",
+                    "Read the photo of a test…",
+                    None,
+                    "",
+                ),
+                Dialog::Models => info(
+                    "models",
+                    "Modèles prêts…",
+                    "Ready-made models…",
+                    Some(I::Models),
+                    "",
+                ),
+                Dialog::Series => info(
+                    "series",
+                    "Série de pièces différentes…",
+                    "Series of different pieces…",
+                    Some(I::Series),
+                    "",
+                ),
+                Dialog::History => info(
+                    "history",
+                    "Historique des travaux…",
+                    "Job history…",
+                    None,
+                    "",
+                ),
+                Dialog::Stock => info("stock", "Chutes de plaque…", "Leftover pieces…", None, ""),
                 Dialog::Trace => info(
                     "trace",
                     "Image en tracé…",
@@ -645,6 +699,8 @@ impl Action {
                         | Dialog::Tune
                         | Dialog::Preview
                         | Dialog::Check
+                        | Dialog::History
+                        | Dialog::ReadTest
                         | Dialog::Price
                         | Dialog::MachineAssistant
                         | Dialog::MaterialTest

@@ -2,6 +2,8 @@
 
 use crate::actions::CustomShortcuts;
 use crate::i18n::Lang;
+use crate::stock::Offcut;
+use cb_cam::MaterialTest;
 use cb_cam::price::{Rates, Sheet};
 use cb_core::DitherMode;
 use cb_core::units::{inch_to_mm, mm_to_inch};
@@ -121,6 +123,12 @@ pub struct AppSettings {
     /// Price and size of a sheet, by material.
     pub sheets: BTreeMap<String, Sheet>,
     pub rates: Rates,
+    /// Leftover pieces of sheet.
+    pub offcuts: Vec<Offcut>,
+    /// Material test burnt last, to read its photo.
+    pub last_test: Option<MaterialTest>,
+    /// The preview shows the burnt material.
+    pub burnt_view: bool,
     pub currency: String,
     /// Material settings saved by the user.
     pub materials: Vec<cb_controller::MaterialSetting>,
@@ -161,6 +169,9 @@ impl Default for AppSettings {
             sheet_mm: 3.0,
             sheets: BTreeMap::new(),
             rates: Rates::default(),
+            offcuts: Vec::new(),
+            last_test: None,
+            burnt_view: false,
             currency: "€".to_owned(),
             materials: Vec::new(),
             presets: Vec::new(),
@@ -230,6 +241,11 @@ impl AppSettings {
             base.job.acceleration_mm_s2,
         );
         self.max_fps = self.max_fps.clamp(10, 240);
+        self.offcuts.retain(|o| {
+            [o.thickness_mm, o.width_mm, o.height_mm]
+                .iter()
+                .all(|v| (0.05..=10_000.0).contains(v))
+        });
         self.presets.retain(|p| p.validate().is_ok());
         if self.repository_url.trim().is_empty() {
             // Settings written before the project had a page.

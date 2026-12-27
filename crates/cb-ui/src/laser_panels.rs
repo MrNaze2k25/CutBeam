@@ -390,6 +390,7 @@ pub fn job(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     ui.separator();
     unfinished::banner(ui, state);
     crate::retouch::banner(ui, state);
+    crate::history::banner(ui, state);
     buttons(ui, state, w, &machine);
     if matches!(machine, ControllerState::Running | ControllerState::Paused) {
         let part = w.controller.progress().fraction();

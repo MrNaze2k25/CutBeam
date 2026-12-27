@@ -7,8 +7,10 @@ use crate::{CamError, MAX_MOVES, fill};
 use cb_core::geom::{DEFAULT_TOLERANCE_MM, FillRule, Region, flatten};
 use cb_core::kurbo::{Affine, Rect, Shape as _};
 use cb_core::{AlignX, AlignY, CutLayer, CutMode, FontBook, LayerId, TextSpec};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MaterialTest {
     /// One column per power, in percent.
     pub power_pct: (f64, f64),
@@ -61,6 +63,14 @@ impl MaterialTest {
 
     fn margin(&self) -> f64 {
         if self.labels { 14.0 } else { 0.0 }
+    }
+
+    /// Power and speed of a square.
+    pub fn values(&self, column: u32, row: u32) -> (f64, f64) {
+        (
+            step(self.power_pct, column, self.columns),
+            step(self.speed_mm_min, row, self.rows),
+        )
     }
 
     /// Size of the whole test, labels included.

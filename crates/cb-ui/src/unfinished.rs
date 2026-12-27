@@ -125,13 +125,15 @@ pub fn load(folder: &Folder) -> Option<Unfinished> {
     Some(job)
 }
 
-/// Starts a job and keeps what is needed to resume it.
-pub fn start(state: &mut State, w: &mut Workspace, gcode: String) {
+/// Starts a job and keeps what is needed to resume it. False when the machine
+/// refused.
+pub fn start(state: &mut State, w: &mut Workspace, gcode: String) -> bool {
     let program = Program::new(&gcode);
     let start = w.program_zero(program.starts_at_head());
     let completed = w.controller.finished_jobs();
     if let Err(e) = w.start_job(&gcode) {
-        return state.refused(&e);
+        state.refused(&e);
+        return false;
     }
     forget(state);
     let progress = Progress {
@@ -148,6 +150,7 @@ pub fn start(state: &mut State, w: &mut Workspace, gcode: String) {
     }));
     job.save_progress(&state.folder);
     state.unfinished = Some(job);
+    true
 }
 
 /// Follows the running job. Called on every frame.
@@ -299,7 +302,9 @@ pub fn window(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     match job.and_then(|j| j.program.from_line(j.chosen)) {
         Some(gcode) => {
             state.dialogs.close(Dialog::Resume);
-            start(state, w, gcode);
+            if start(state, w, gcode) {
+                crate::history::go_on(state, w);
+            }
         }
         None => {
             let text = lang.t(

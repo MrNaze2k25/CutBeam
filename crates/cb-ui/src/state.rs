@@ -5,6 +5,7 @@ use crate::canvas::CanvasState;
 use crate::checks::Checks;
 use crate::dialogs::Dialogs;
 use crate::estimate::Estimates;
+use crate::history::History;
 use crate::i18n::{Explain, Lang};
 use crate::jobs::JobTask;
 use crate::panels::Panel;
@@ -96,6 +97,7 @@ pub struct State {
     pub preview: PreviewWindow,
     pub job: JobTask,
     pub checks: Checks,
+    pub history: History,
     pub mcp: Mcp,
     pub updater: Updater,
     /// The running job, or one that was interrupted.
@@ -121,6 +123,8 @@ pub struct State {
     pub may_close: bool,
     pub zoom_to_fit: bool,
     pub reset_panels: bool,
+    /// Something to open, once the user agreed to leave the project.
+    pub open_next: Option<AfterSave>,
 }
 
 /// Shapes on the system clipboard, to paste between two windows.
@@ -148,9 +152,11 @@ impl State {
             problem: None,
         };
         mcp.apply(&settings);
+        let mut dialogs = Dialogs::default();
+        if let Some(test) = &settings.last_test {
+            dialogs.test = test.clone();
+        }
         Self {
-            settings,
-            folder,
             selection: Vec::new(),
             layer: LayerId::DEFAULT,
             tool: Tool::Select,
@@ -161,10 +167,11 @@ impl State {
             view: View::default(),
             scene: Scene::default(),
             canvas: CanvasState::default(),
-            dialogs: Dialogs::default(),
+            dialogs,
             preview: PreviewWindow::default(),
             job: JobTask::default(),
             checks: Checks::default(),
+            history: History::load(&folder),
             mcp,
             updater: Updater::default(),
             unfinished: None,
@@ -183,6 +190,9 @@ impl State {
             may_close: false,
             zoom_to_fit: true,
             reset_panels: false,
+            open_next: None,
+            settings,
+            folder,
         }
     }
 
@@ -522,8 +532,18 @@ impl State {
                 let text = self.t("Sélectionnez d'abord une image.", "Select a picture first.");
                 self.toast(Tone::Bad, text);
             }
+            Dialog::Photo if crate::making::selected_picture(self, w).is_none() => {
+                let text = self.t(
+                    "Importez une photo, ou sélectionnez-la.",
+                    "Import a photo, or select it.",
+                );
+                self.toast(Tone::Bad, text);
+            }
             Dialog::TextEditor if self.selected_text(w).is_none() => {}
             _ => {
+                if dialog == Dialog::Models {
+                    crate::models::prepare(self, w);
+                }
                 if dialog == Dialog::Hinge {
                     crate::bending::prepare(self, w);
                 }

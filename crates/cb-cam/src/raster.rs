@@ -76,6 +76,40 @@ fn runs(line: &[u8], x0: f64, dot: f64, power: impl Fn(u8) -> f64) -> Vec<Span> 
     spans
 }
 
+/// The dots of a picture, as the laser will burn them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dots {
+    pub columns: usize,
+    pub rows: usize,
+    /// First row at the top. 0 burns, 255 does not.
+    pub gray: Vec<u8>,
+    /// Real distance between two dots.
+    pub step_mm: f64,
+}
+
+/// Dots of an upright picture, for a view on screen. The distance is raised
+/// when there would be more than `most` of them.
+pub fn picture_dots(image: &ImageData, interval_mm: f64, most: f64) -> Dots {
+    let wanted = (image.width_mm * image.height_mm / most.max(1.0)).sqrt();
+    let step = interval_mm.max(wanted).max(1e-3);
+    let columns = (image.width_mm / step).round().max(1.0);
+    let rows = (image.height_mm / step).round().max(1.0);
+    let grid = Grid {
+        image,
+        gray: image.adjusted_pixels(),
+        to_picture: Affine::IDENTITY,
+        origin: Point::new(-image.width_mm / 2.0, image.height_mm / 2.0),
+        dot: (image.width_mm / columns, image.height_mm / rows),
+    };
+    let (columns, rows) = (columns as usize, rows as usize);
+    Dots {
+        columns,
+        rows,
+        gray: dither(&grid.sample(columns, rows), columns, rows, image.dither),
+        step_mm: step,
+    }
+}
+
 struct Grid<'a> {
     image: &'a ImageData,
     gray: Vec<u8>,

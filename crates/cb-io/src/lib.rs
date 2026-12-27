@@ -10,6 +10,7 @@ mod file;
 mod import;
 pub mod picture;
 pub mod project_file;
+pub mod series;
 pub mod svg;
 
 pub use file::write_atomically;

@@ -47,6 +47,14 @@ pub struct ImageData {
     /// Between -1 and 1.
     pub contrast: f64,
     pub gamma: f64,
+    /// Uses the whole range from black to white, whatever the light was.
+    pub stretch: bool,
+    /// Evens out light and shade, from 0 to 1.
+    pub relief: f64,
+    /// Raises the small details, from 0 to 1.
+    pub detail: f64,
+    /// Makes edges crisp, from 0 to 1.
+    pub sharpen: f64,
 }
 
 impl ImageData {
@@ -69,25 +77,79 @@ impl ImageData {
             brightness: 0.0,
             contrast: 0.0,
             gamma: 1.0,
+            stretch: false,
+            relief: 0.0,
+            detail: 0.0,
+            sharpen: 0.0,
         })
     }
 
     /// Gray level after the brightness, contrast, gamma and invert settings.
     pub fn adjust(&self, gray: u8) -> u8 {
-        let mut v = f64::from(gray) / 255.0;
+        // In range because of the clamps of `level`.
+        (self.level(f64::from(gray) / 255.0) * 255.0).round() as u8
+    }
+
+    /// The same between 0 and 1.
+    pub(crate) fn level(&self, gray: f64) -> f64 {
+        let mut v = gray;
         v = (v - 0.5) * (1.0 + self.contrast.clamp(-1.0, 1.0)).powi(2) + 0.5;
         v = (v + self.brightness.clamp(-1.0, 1.0)).clamp(0.0, 1.0);
         v = v.powf(1.0 / self.gamma.clamp(0.1, 10.0));
         if self.invert {
             v = 1.0 - v;
         }
-        // In range because of the clamps above.
-        (v * 255.0).round() as u8
+        v
+    }
+
+    /// True when both show the same picture on the bed.
+    pub fn looks_like(&self, other: &Self) -> bool {
+        let look = |i: &Self| {
+            (
+                [i.brightness, i.contrast, i.gamma],
+                [i.relief, i.detail, i.sharpen],
+                (i.invert, i.stretch),
+            )
+        };
+        Arc::ptr_eq(&self.pixels, &other.pixels) && look(self) == look(other)
+    }
+
+    /// Smaller copy with the same settings, at most `side` pixels wide or
+    /// high.
+    pub fn reduced(&self, side: u32) -> Self {
+        let step = self.width_px.max(self.height_px).div_ceil(side.max(1));
+        if step <= 1 {
+            return self.clone();
+        }
+        let (w, h) = (self.width_px, self.height_px);
+        let pixels: Vec<u8> = (0..h)
+            .step_by(step as usize)
+            .flat_map(|y| (0..w).step_by(step as usize).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let (mut sum, mut count) = (0u32, 0u32);
+                // A few points are enough to avoid jagged lines.
+                let skip = step.div_ceil(4);
+                for j in (y..(y + step).min(h)).step_by(skip as usize) {
+                    for i in (x..(x + step).min(w)).step_by(skip as usize) {
+                        let at = j as usize * w as usize + i as usize;
+                        sum += self.pixels.get(at).map_or(255, |p| u32::from(*p));
+                        count += 1;
+                    }
+                }
+                // An average of bytes is a byte.
+                (sum / count.max(1)) as u8
+            })
+            .collect();
+        Self {
+            width_px: w.div_ceil(step),
+            height_px: h.div_ceil(step),
+            pixels: Arc::new(pixels),
+            ..self.clone()
+        }
     }
 
     pub fn adjusted_pixels(&self) -> Vec<u8> {
-        let table: Vec<u8> = (0..=255).map(|g| self.adjust(g)).collect();
-        self.pixels.iter().map(|p| table[usize::from(*p)]).collect()
+        crate::photo::render(self)
     }
 }
 
@@ -109,6 +171,18 @@ struct StoredImage {
     contrast: f64,
     #[serde(default = "one")]
     gamma: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stretch: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    relief: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    detail: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    sharpen: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 fn one() -> f64 {
@@ -128,6 +202,10 @@ impl From<ImageData> for StoredImage {
             brightness: i.brightness,
             contrast: i.contrast,
             gamma: i.gamma,
+            stretch: i.stretch,
+            relief: i.relief,
+            detail: i.detail,
+            sharpen: i.sharpen,
         }
     }
 }
@@ -150,7 +228,8 @@ impl TryFrom<StoredImage> for ImageData {
         let sizes_ok = [s.width_mm, s.height_mm, s.gamma]
             .iter()
             .all(|v| v.is_finite() && *v > 0.0);
-        if !sizes_ok || !s.brightness.is_finite() || !s.contrast.is_finite() {
+        let looks = [s.brightness, s.contrast, s.relief, s.detail, s.sharpen];
+        if !sizes_ok || !looks.iter().all(|v| v.is_finite()) {
             return Err("image settings are not valid numbers".into());
         }
         Ok(Self {
@@ -164,6 +243,10 @@ impl TryFrom<StoredImage> for ImageData {
             brightness: s.brightness,
             contrast: s.contrast,
             gamma: s.gamma,
+            stretch: s.stretch,
+            relief: s.relief.clamp(0.0, 1.0),
+            detail: s.detail.clamp(0.0, 1.0),
+            sharpen: s.sharpen.clamp(0.0, 1.0),
         })
     }
 }

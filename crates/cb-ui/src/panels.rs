@@ -301,6 +301,10 @@ fn picture_editor(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     let before = image.clone();
     ui.separator();
     ui.strong(lang.t("Image sélectionnée", "Selected picture"));
+    let label = lang.t("Réglage automatique…", "Automatic settings…");
+    if widgets::strong_button(ui, true, label).clicked() {
+        state.ask(Action::Show(Dialog::Photo));
+    }
     let label = lang.t("Convertir en tracé…", "Convert to an outline…");
     if ui.button(label).clicked() {
         state.ask(Action::Show(Dialog::Trace));
@@ -329,12 +333,17 @@ fn picture_editor(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
             ),
             (&mut image.contrast, -1.0..=1.0, "Contraste", "Contrast"),
             (&mut image.gamma, 0.1..=5.0, "Gamma", "Gamma"),
+            (&mut image.relief, 0.0..=1.0, "Ombres", "Shadows"),
+            (&mut image.detail, 0.0..=1.0, "Détails", "Details"),
+            (&mut image.sharpen, 0.0..=1.0, "Netteté", "Sharpness"),
         ] {
             row(ui, lang.t(fr, en), |ui| {
                 ui.add(egui::Slider::new(value, range).max_decimals(2));
             });
         }
     });
+    let label = lang.t("Étirer du noir au blanc", "Stretch from black to white");
+    ui.checkbox(&mut image.stretch, label);
     ui.checkbox(&mut image.invert, lang.t("Négatif", "Negative"));
     if image != before {
         let kind = ShapeKind::Image(image);

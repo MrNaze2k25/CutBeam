@@ -12,6 +12,7 @@ pub mod material_test;
 mod options;
 pub mod price;
 mod raster;
+pub mod read_test;
 mod resume;
 pub mod stats;
 mod toolpath;
@@ -23,6 +24,7 @@ pub use material_test::MaterialTest;
 pub use options::{
     AirOutput, Anchor, JobOptions, LayerOrder, PowerMode, Rotary, RotaryKind, StartMode,
 };
+pub use raster::{Dots, picture_dots};
 pub use resume::Program;
 pub use stats::{JobStats, Timeline};
 pub use toolpath::{

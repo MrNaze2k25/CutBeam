@@ -152,28 +152,17 @@ impl Scene {
 
     /// Texture of a picture with its settings applied, white made transparent.
     pub fn texture(&mut self, ctx: &Context, image: &ImageData) -> TextureHandle {
-        let same = |other: &ImageData| {
-            Arc::ptr_eq(&other.pixels, &image.pixels)
-                && (other.invert, other.brightness, other.contrast, other.gamma)
-                    == (image.invert, image.brightness, image.contrast, image.gamma)
-        };
-        if let Some((_, texture)) = self.textures.iter().find(|(i, _)| same(i)) {
+        let known = self.textures.iter().find(|(i, _)| i.looks_like(image));
+        if let Some((_, texture)) = known {
             return texture.clone();
         }
-        let step = image
-            .width_px
-            .max(image.height_px)
-            .div_ceil(MAX_TEXTURE_SIDE)
-            .max(1) as usize;
-        let (w, h) = (image.width_px as usize, image.height_px as usize);
-        let size = [w.div_ceil(step), h.div_ceil(step)];
-        let mut pixels = Vec::with_capacity(size[0] * size[1]);
-        for y in (0..h).step_by(step) {
-            for x in (0..w).step_by(step) {
-                let gray = image.adjust(image.pixels[y * w + x]);
-                pixels.push(Color32::from_black_alpha(255 - gray));
-            }
-        }
+        let shown = image.reduced(MAX_TEXTURE_SIDE);
+        let size = [shown.width_px as usize, shown.height_px as usize];
+        let pixels = shown
+            .adjusted_pixels()
+            .iter()
+            .map(|gray| Color32::from_black_alpha(255 - gray))
+            .collect();
         let texture = ctx.load_texture(
             "picture",
             ColorImage::new(size, pixels),
@@ -188,7 +177,7 @@ impl Scene {
 }
 
 /// Cuts the area (even-odd) into horizontal bands between corner heights.
-fn trapezoids(lines: &[Polyline]) -> Vec<[Point; 4]> {
+pub fn trapezoids(lines: &[Polyline]) -> Vec<[Point; 4]> {
     let mut edges: Vec<(Point, Point)> = lines
         .iter()
         .filter(|l| l.closed)

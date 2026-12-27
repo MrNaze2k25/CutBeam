@@ -24,6 +24,37 @@ pub fn settings<'a>(
     state.settings.materials.iter().chain(shared)
 }
 
+/// End of the names of the settings found with a photo of a test.
+const OWN: &str = "mon test";
+const PHOTO: &str = ", photo";
+
+pub fn is_for_photos(m: &MaterialSetting) -> bool {
+    m.name_fr.contains(PHOTO)
+}
+
+/// Names a setting that the user found, so that it can be told apart from the
+/// ones of the machine.
+pub fn own_setting(
+    state: &State,
+    w: &Workspace,
+    material: String,
+    setting: MaterialSetting,
+    for_photos: bool,
+) -> MaterialSetting {
+    let named = |lang: Lang| {
+        settings(state, w)
+            .find(|m| m.material == material)
+            .map_or_else(|| material.clone(), |m| material_name(m, lang))
+    };
+    let kind = if for_photos { PHOTO } else { "" };
+    MaterialSetting {
+        name_fr: format!("{}{kind}, {OWN}", named(Lang::Fr)),
+        name_en: format!("{}{kind}, my test", named(Lang::En)),
+        material: material.clone(),
+        ..setting
+    }
+}
+
 fn material_name(m: &MaterialSetting, lang: Lang) -> String {
     let known = match m.material.as_str() {
         "plywood" => lang.t("Contreplaqué", "Plywood"),
@@ -201,12 +232,18 @@ fn offer(ui: &mut Ui, state: &mut State, w: &mut Workspace, id: LayerId) {
 
 fn title(m: &MaterialSetting, lang: Lang) -> String {
     let word = match m.operation {
+        Operation::Engrave if is_for_photos(m) => lang.t("Graver une photo", "Engrave a photo"),
         Operation::Engrave => lang.t("Graver", "Engrave"),
         Operation::Cut => lang.t("Couper", "Cut"),
     };
+    let own = if m.name_fr.ends_with(OWN) {
+        lang.t(" (mon test)", " (my test)")
+    } else {
+        ""
+    };
     match m.thickness_mm {
-        Some(mm) => format!("{word} {mm} mm"),
-        None => word.to_owned(),
+        Some(mm) => format!("{word} {mm} mm{own}"),
+        None => format!("{word}{own}"),
     }
 }
 

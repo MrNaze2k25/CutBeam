@@ -92,6 +92,9 @@ pub fn menu(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                         A::Show(Dialog::QrCode),
                     ],
                     &[
+                        A::Show(Dialog::Models),
+                        A::Show(Dialog::Series),
+                        A::Show(Dialog::Photo),
                         A::Show(Dialog::Trace),
                         A::Show(Dialog::BoxMaker),
                         A::Show(Dialog::Hinge),
@@ -126,10 +129,13 @@ pub fn menu(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                         A::Show(Dialog::Tune),
                         A::Show(Dialog::Check),
                         A::Show(Dialog::Price),
+                        A::Show(Dialog::History),
+                        A::Show(Dialog::Stock),
                     ],
                     &[
                         A::Show(Dialog::MachineAssistant),
                         A::Show(Dialog::MaterialTest),
+                        A::Show(Dialog::ReadTest),
                         A::Show(Dialog::Rotary),
                     ],
                     &[A::Tool(Tool::MoveLaser)],
@@ -688,7 +694,8 @@ const TOOL_PX: f32 = 26.0;
 const TOOL_GAP: f32 = 3.0;
 
 /// Height of a tool with its name.
-const TOOL_ROW: f32 = 25.0;
+const TOOL_ROW: f32 = 23.0;
+const TOOL_TITLE: f32 = 18.0;
 
 type NamedTool = (Action, &'static str, &'static str, usize);
 
@@ -737,10 +744,13 @@ const TOOLS: [(&str, &str, &[NamedTool]); 4] = [
         "Créer",
         "Make",
         &[
+            (Action::Show(Dialog::Models), "Modèles", "Models", 0),
             (Action::Show(Dialog::BoxMaker), "Boîte", "Box", 0),
             (Action::Show(Dialog::Hinge), "Bois pliable", "Hinge", 0),
+            (Action::Show(Dialog::Photo), "Photo", "Photo", 1),
             (Action::Show(Dialog::Trace), "Image en tracé", "Trace", 1),
             (Action::Show(Dialog::Nest), "Ranger", "Nest", 0),
+            (Action::Show(Dialog::Series), "Série", "Series", 0),
             (Action::Show(Dialog::QrCode), "Code QR", "QR code", 0),
         ],
     ),
@@ -774,7 +784,7 @@ pub fn tools_width(height: f32) -> f32 {
 }
 
 fn named_tools(height: f32) -> bool {
-    height >= tool_count() * TOOL_ROW + 4.0 * 22.0 + 12.0
+    height >= tool_count() * TOOL_ROW + 4.0 * TOOL_TITLE + 12.0
 }
 
 pub fn tools(ui: &mut Ui, state: &mut State) {
@@ -786,9 +796,9 @@ pub fn tools(ui: &mut Ui, state: &mut State) {
         ui.spacing_mut().item_spacing.y = 0.0;
         for (fr, en, tools) in TOOLS {
             let (title, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+                ui.allocate_exact_size(vec2(ui.available_width(), TOOL_TITLE), Sense::hover());
             ui.painter().text(
-                title.left_bottom() + vec2(6.0, -4.0),
+                title.left_bottom() + vec2(6.0, -2.0),
                 egui::Align2::LEFT_BOTTOM,
                 lang.t(fr, en),
                 egui::FontId::proportional(11.0),
