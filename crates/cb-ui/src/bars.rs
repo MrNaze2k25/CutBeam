@@ -85,6 +85,7 @@ pub fn menu(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                         A::Boolean(BooleanOp::Union),
                         A::Boolean(BooleanOp::Difference),
                         A::Boolean(BooleanOp::Intersection),
+                        A::Stencil,
                     ],
                     &[
                         A::Show(Dialog::GridArray),

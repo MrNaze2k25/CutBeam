@@ -106,6 +106,8 @@ pub enum Action {
     ZoomSelection,
     Tool(Tool),
     Show(Dialog),
+    /// Bridges in the letters, so that their middle does not fall.
+    Stencil,
     ToggleMcp,
     ResetPanels,
     Fullscreen,
@@ -141,7 +143,7 @@ const fn info(
 
 impl Action {
     /// Actions that can have a shortcut, in the order of the settings page.
-    pub const ALL: [Action; 84] = [
+    pub const ALL: [Action; 85] = [
         Self::Show(Dialog::Tune),
         Self::New,
         Self::Open,
@@ -224,6 +226,7 @@ impl Action {
         Self::Show(Dialog::Bug),
         Self::Show(Dialog::Idea),
         Self::Show(Dialog::Review),
+        Self::Stencil,
         Self::ToggleMcp,
         Self::Fullscreen,
     ];
@@ -685,6 +688,13 @@ impl Action {
                 "reset_panels",
                 "Remettre les panneaux en place",
                 "Reset the panels",
+                None,
+                "",
+            ),
+            Self::Stencil => info(
+                "stencil",
+                "Pochoir : tenir le milieu des lettres",
+                "Stencil: hold the middle of the letters",
                 None,
                 "",
             ),

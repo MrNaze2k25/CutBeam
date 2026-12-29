@@ -1932,3 +1932,29 @@ fn every_tool_stays_in_sight() {
         );
     }
 }
+
+#[test]
+fn a_text_becomes_a_stencil() {
+    let mut desk = Desk::standard("stencil");
+    let spec = TextSpec {
+        text: "BOA".into(),
+        height_mm: 30.0,
+        ..TextSpec::default()
+    };
+    let outline = Default::default();
+    let text = ShapeKind::Text(TextShape { spec, outline });
+    desk.run(Command::add(
+        NewShape::new(LayerId::DEFAULT, text).at(40.0, 40.0),
+    ));
+    desk.ask(Action::SelectAll);
+    desk.ask(Action::Stencil);
+    let shared = desk.harness.state().shared.clone();
+    let project = shared.lock().project.clone();
+    assert_eq!(project.shapes().len(), 1);
+    let area = project.shapes()[0].region();
+    assert!(area.contours().count() > 3);
+    assert!(area.contours().all(|c| c.signed_area() > 0.0));
+    desk.ask(Action::Undo);
+    let project = shared.lock().project.clone();
+    assert!(matches!(project.shapes()[0].kind, ShapeKind::Text(_)));
+}

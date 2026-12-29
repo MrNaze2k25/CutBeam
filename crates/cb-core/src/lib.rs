@@ -20,6 +20,7 @@ pub mod photo;
 pub mod project;
 pub mod qr;
 pub mod shape;
+pub mod stencil;
 pub mod template;
 pub mod text;
 pub mod tiles;

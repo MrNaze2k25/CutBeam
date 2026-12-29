@@ -468,6 +468,7 @@ impl State {
                 }
                 self.apply_mcp();
             }
+            Action::Stencil => self.stencil(w),
             Action::ResetPanels => self.reset_panels = true,
             Action::Fullscreen => {
                 let now = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -486,6 +487,32 @@ impl State {
             | Action::Quit
             | Action::Update => {}
         }
+    }
+
+    /// Replaces the selected texts and shapes by outlines with bridges.
+    fn stencil(&mut self, w: &mut Workspace) {
+        let mut commands = Vec::new();
+        for id in &self.selection {
+            let Some(shape) = w.project.shape(*id) else {
+                continue;
+            };
+            // Wide enough to hold, thin enough to read.
+            let width = (shape.bounding_box().height() * 0.07).clamp(1.2, 6.0);
+            if let Some(area) = cb_core::stencil::bridged(&shape.region(), width) {
+                let mut new = NewShape::path(shape.layer, area.to_bezpath());
+                new.name.clone_from(&shape.name);
+                commands.push(Command::add(new));
+                commands.push(Command::DeleteShapes { ids: vec![*id] });
+            }
+        }
+        if commands.is_empty() {
+            let text = self.t(
+                "Sélectionnez un texte ou une forme avec un trou fermé.",
+                "Select a text or a shape with a closed hole.",
+            );
+            return self.toast(Tone::Bad, text);
+        }
+        self.run_and_select(w, Command::Batch { commands });
     }
 
     pub fn resume_after_save(&mut self) {
