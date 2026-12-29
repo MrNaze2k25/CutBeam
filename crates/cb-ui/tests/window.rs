@@ -1917,3 +1917,18 @@ fn a_template_holds_the_pieces() {
     desk.steps(3);
     desk.shot("jig-pieces");
 }
+
+/// No tool falls out of the bar, whatever the height of the window.
+#[test]
+fn every_tool_stays_in_sight() {
+    for height in [620.0, 700.0, 780.0, 860.0, 1040.0] {
+        let desk = Desk::new("tools", vec2(980.0, height), Lang::En);
+        let bottom = desk.harness.state().state.view.area.bottom();
+        let last = desk.harness.get_all_by_label_contains("Burn again").last();
+        let place = last.unwrap().rect();
+        assert!(
+            place.bottom() <= bottom,
+            "{height}: {place:?} below {bottom}"
+        );
+    }
+}

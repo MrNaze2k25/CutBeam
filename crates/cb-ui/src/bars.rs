@@ -784,8 +784,8 @@ pub fn tools_width(height: f32) -> f32 {
     if named_tools(height) {
         return 136.0;
     }
-    let needed = (tool_count() + 1.0) * (TOOL_PX + TOOL_GAP) + 12.0;
-    let columns = if height < needed { 2.0 } else { 1.0 };
+    let rows = ((height - 12.0) / (TOOL_PX + TOOL_GAP)).floor().max(1.0);
+    let columns = (tool_count() / rows).ceil().max(1.0);
     columns * TOOL_PX + (columns - 1.0) * TOOL_GAP + 12.0
 }
 
