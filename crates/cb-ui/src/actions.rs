@@ -108,6 +108,8 @@ pub enum Action {
     Show(Dialog),
     /// Bridges in the letters, so that their middle does not fall.
     Stencil,
+    /// Cuts the selection into jigsaw pieces.
+    Puzzle,
     ToggleMcp,
     ResetPanels,
     Fullscreen,
@@ -143,7 +145,7 @@ const fn info(
 
 impl Action {
     /// Actions that can have a shortcut, in the order of the settings page.
-    pub const ALL: [Action; 85] = [
+    pub const ALL: [Action; 86] = [
         Self::Show(Dialog::Tune),
         Self::New,
         Self::Open,
@@ -227,6 +229,7 @@ impl Action {
         Self::Show(Dialog::Idea),
         Self::Show(Dialog::Review),
         Self::Stencil,
+        Self::Puzzle,
         Self::ToggleMcp,
         Self::Fullscreen,
     ];
@@ -695,6 +698,13 @@ impl Action {
                 "stencil",
                 "Pochoir : tenir le milieu des lettres",
                 "Stencil: hold the middle of the letters",
+                None,
+                "",
+            ),
+            Self::Puzzle => info(
+                "puzzle",
+                "Puzzle : découper en pièces",
+                "Puzzle: cut into pieces",
                 None,
                 "",
             ),

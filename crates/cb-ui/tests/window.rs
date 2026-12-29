@@ -1777,6 +1777,7 @@ fn the_background_of_a_photo_goes_away() {
     let kept = mask.iter().filter(|m| **m > 127).count() as f64 / mask.len() as f64;
     // The ball covers 26 % of the photo.
     assert!((kept - 0.264).abs() < 0.01, "{kept}");
+    assert_ne!(photo.layer, outline.layer);
     // The outline goes around it, 2 mm away.
     let ball = photo.bounding_box().width() * 460.0 / 900.0;
     let around = outline.bounding_box();
@@ -1957,4 +1958,24 @@ fn a_text_becomes_a_stencil() {
     desk.ask(Action::Undo);
     let project = shared.lock().project.clone();
     assert!(matches!(project.shapes()[0].kind, ShapeKind::Text(_)));
+}
+
+#[test]
+fn a_photo_becomes_a_puzzle() {
+    let mut desk = Desk::standard("puzzle");
+    icube(&mut desk);
+    let path = ball_file(&desk);
+    desk.harness.state_mut().import_path(&path);
+    desk.steps(3);
+    desk.ask(Action::Puzzle);
+    let shared = desk.harness.state().shared.clone();
+    let project = shared.lock().project.clone();
+    let [photo, puzzle] = project.shapes() else {
+        panic!("{} shapes", project.shapes().len());
+    };
+    let (a, b) = (photo.bounding_box(), puzzle.bounding_box());
+    assert!((a.width() - b.width()).abs() < 1e-6 && (a.height() - b.height()).abs() < 1e-6);
+    assert_ne!(photo.layer, puzzle.layer);
+    assert_eq!(project.layer(puzzle.layer).unwrap().mode, CutMode::Line);
+    desk.shot("puzzle");
 }

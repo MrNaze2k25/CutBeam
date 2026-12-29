@@ -469,6 +469,7 @@ impl State {
                 self.apply_mcp();
             }
             Action::Stencil => self.stencil(w),
+            Action::Puzzle => self.puzzle(w),
             Action::ResetPanels => self.reset_panels = true,
             Action::Fullscreen => {
                 let now = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -486,6 +487,36 @@ impl State {
             | Action::ExportGcode
             | Action::Quit
             | Action::Update => {}
+        }
+    }
+
+    /// Adds the cuts of a puzzle over the selection, on a cutting layer.
+    fn puzzle(&mut self, w: &mut Workspace) {
+        let area = self.selection_bounds(w).unwrap_or_default();
+        // About five pieces on the short side, easy to hold.
+        let piece = (area.width().min(area.height()) / 5.0).clamp(15.0, 35.0);
+        let made = cb_core::puzzle::puzzle(area, piece);
+        let (Some(path), Some((x, y))) = (made, cb_core::puzzle::grid(area, piece)) else {
+            let text = self.t(
+                "Sélectionnez une photo ou un dessin d'au moins 30 mm.",
+                "Select a photo or a drawing of at least 30 mm.",
+            );
+            return self.toast(Tone::Bad, text);
+        };
+        let (cut, _) = crate::models::layers(w);
+        let mut commands = crate::models::layer_commands(self, w, cut, cut);
+        let mut shape = NewShape::path(cut, path);
+        shape.name = "Puzzle".into();
+        commands.push(Command::add(shape));
+        if self.run(w, Command::Batch { commands }).is_some() {
+            let text = match self.lang() {
+                Lang::Fr => format!(
+                    "Puzzle de {} pièces ({x} × {y}), à couper sur {cut}.",
+                    x * y
+                ),
+                Lang::En => format!("Puzzle of {} pieces ({x} × {y}), cut on {cut}.", x * y),
+            };
+            self.toast(Tone::Good, text);
         }
     }
 

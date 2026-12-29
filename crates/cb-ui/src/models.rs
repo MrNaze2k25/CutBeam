@@ -110,13 +110,19 @@ pub fn known<'a>(
 /// the right mode, free ones otherwise.
 pub fn layers(w: &Workspace) -> (LayerId, LayerId) {
     let used = |id: LayerId| is_used(w, id);
+    // A picture there would be engraved with the power of a cut.
+    let has_picture = |id: LayerId| {
+        let pages = w.project.pages.iter().flat_map(|p| &p.shapes);
+        let mut leaves = pages.flat_map(|s| s.leaves());
+        leaves.any(|l| l.shape.layer == id && matches!(l.shape.kind, ShapeKind::Image(_)))
+    };
     let pick = |mode: CutMode, not: Option<LayerId>| {
         let mut list = w
             .project
             .layers
             .iter()
             .filter(|l| !l.id.is_guide_layer() && Some(l.id) != not);
-        list.find(|l| !used(l.id) || (l.mode == mode && l.is_burned()))
+        list.find(|l| !used(l.id) || (l.mode == mode && l.is_burned() && !has_picture(l.id)))
             .map(|l| l.id)
     };
     let cut = pick(CutMode::Line, None).unwrap_or(LayerId::DEFAULT);

@@ -41,6 +41,7 @@ A machine does not know where its head is when it is switched on. With limit swi
 - Makes slits that let wood bend, from the thickness and the angle, and warns when the bend is too tight.
 - Cuts a drawing larger than the bed into several pages, for one sheet that you move or for plates that lock together.
 - Makes a cardboard template that holds ready-made pieces, with the engraving at each place.
+- Cuts a photo or a drawing into a jigsaw puzzle.
 - Turns a text into a stencil, with bridges that hold the middle of the letters.
 - Packs parts on the bed to save material, with small parts inside the holes of others.
 - Follows outlines, fills areas in sweeps or rings, and engraves photos with five kinds of dithering. Kerf compensation keeps parts at their drawn size.

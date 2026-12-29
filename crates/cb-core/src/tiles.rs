@@ -100,7 +100,7 @@ fn rect_region(r: Rect) -> Region {
 
 /// Rounded tab on an edge that goes from `a` to `b`: narrow at its neck, so
 /// that it locks. It comes out at the left of the edge.
-fn knob(middle: Point, along: Vec2, size: f64) -> Vec<Point> {
+pub(crate) fn knob(middle: Point, along: Vec2, size: f64) -> Vec<Point> {
     let out = Vec2::new(-along.y, along.x);
     let radius = size / 2.0;
     let neck = radius * 0.62;

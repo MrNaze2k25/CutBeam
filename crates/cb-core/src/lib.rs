@@ -18,6 +18,7 @@ pub mod layer;
 pub mod nest;
 pub mod photo;
 pub mod project;
+pub mod puzzle;
 pub mod qr;
 pub mod shape;
 pub mod stencil;
