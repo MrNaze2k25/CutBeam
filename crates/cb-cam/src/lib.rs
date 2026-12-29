@@ -14,6 +14,7 @@ pub mod price;
 mod raster;
 pub mod read_test;
 mod resume;
+mod screen;
 pub mod stats;
 mod toolpath;
 mod touch_up;

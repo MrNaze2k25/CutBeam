@@ -9,9 +9,11 @@
 
 pub mod boxes;
 pub mod command;
+pub mod cutout;
 pub mod geom;
 pub mod hinge;
 pub mod image;
+pub mod jig;
 pub mod layer;
 pub mod nest;
 pub mod photo;
@@ -20,6 +22,7 @@ pub mod qr;
 pub mod shape;
 pub mod template;
 pub mod text;
+pub mod tiles;
 pub mod trace;
 pub mod trim;
 pub mod units;

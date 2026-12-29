@@ -1,19 +1,20 @@
 //! Looks at a photo and offers settings that keep its light and its shadows.
 //! The result is shown burnt, on the chosen material.
 
-use crate::actions::Dialog;
-use crate::i18n::{Explain, Lang};
+use crate::actions::{Action, Dialog};
+use crate::i18n::{Explain, Lang, dither_name};
 use crate::jobs::Background;
 use crate::machine_panels::{material_text, note};
 use crate::quick;
+use crate::settings::Unit;
 use crate::state::State;
 use crate::surface::{Surface, burn};
 use crate::theme;
-use crate::widgets::{call_it, form, row, strong_button};
+use crate::widgets::{Number, call_it, form, length, number, row, strong_button};
 use cb_cam::picture_dots;
 use cb_controller::{MaterialSetting, Operation};
 use cb_core::photo::{PhotoStyle, Remark, propose};
-use cb_core::{Command, CutLayer, CutMode, ImageData, LayerId, ShapeId, ShapeKind};
+use cb_core::{Command, CutLayer, CutMode, DitherMode, ImageData, LayerId, ShapeId, ShapeKind};
 use cb_mcp::{Workspace, workspace::layer_for_material};
 use eframe::egui::{
     self, Color32, ColorImage, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui, vec2,
@@ -37,6 +38,7 @@ struct Key {
     interval_mm: f64,
     size: (f64, f64),
     material: Option<String>,
+    mask: Option<usize>,
 }
 
 struct Offer {
@@ -213,14 +215,40 @@ impl Explain for Remark {
 
 pub fn window(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     let lang = state.lang();
+    let unit = state.unit();
     ui.set_width(660.0);
     let Some((id, image)) = crate::making::selected_picture(state, w) else {
         return note(ui, lang.t("Sélectionnez une photo.", "Select a photo."));
     };
-    let image = image.clone();
+    // The picture may have been resized on the bed: what counts is its real
+    // size on the material.
+    let scale = w.project.shape(id).map_or(1.0, |s| {
+        let size = s.affine().determinant().abs().sqrt();
+        if size.is_finite() && size > 0.0 {
+            size
+        } else {
+            1.0
+        }
+    });
+    let own_size = (image.width_mm, image.height_mm);
+    let image = ImageData {
+        width_mm: image.width_mm * scale,
+        height_mm: image.height_mm * scale,
+        ..image.clone()
+    };
+    let mut cut_out = false;
     ui.horizontal(|ui| {
         quick::material_menu(ui, state, w);
+        let label = if image.mask.is_some() {
+            lang.t("Corriger le détourage…", "Correct the cut-out…")
+        } else {
+            lang.t("Détourer le fond…", "Remove the background…")
+        };
+        cut_out = ui.button(label).clicked();
     });
+    if cut_out {
+        state.ask(Action::Show(Dialog::Cutout));
+    }
     let material = state.settings.material.clone();
     let preset = preset(state, w);
     let interval = preset.as_ref().map_or(0.1, |m| m.interval_mm);
@@ -230,6 +258,7 @@ pub fn window(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         interval_mm: interval,
         size: (image.width_mm, image.height_mm),
         material,
+        mask: image.mask_id(),
     };
     let ctx = ui.ctx().clone();
     let f = &mut state.dialogs.photo;
@@ -244,7 +273,13 @@ pub fn window(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
             .into_iter()
             .map(|o| (o.image, texture("photo-offer", o.view)))
             .collect();
+        // A picture drawn with lines stays so.
+        let lines = f.draft.take().filter(|d| d.dither.has_lines());
+        let lines = lines.or_else(|| image.dither.has_lines().then(|| image.clone()));
         f.draft = f.offers.get(f.chosen).map(|(i, _)| i.clone());
+        if let (Some(draft), Some(lines)) = (&mut f.draft, &lines) {
+            copy_lines(draft, lines);
+        }
         f.shown = None;
     }
     let current = f.key.as_ref() == Some(&key);
@@ -281,6 +316,7 @@ pub fn window(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         let text = RichText::new(remark.explain(lang)).color(color);
         ui.add(egui::Label::new(text).wrap());
     }
+    drawn_with(ui, f, lang, unit);
     sliders(ui, f, lang);
     let own = w.project.shape(id).map_or(LayerId::DEFAULT, |s| s.layer);
     let target = layer_for(w, id, own);
@@ -320,9 +356,10 @@ pub fn window(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     if !strong_button(ui, true, lang.t("Appliquer", "Apply")).clicked() {
         return;
     }
-    let Some(draft) = f.draft.clone() else {
+    let Some(mut draft) = f.draft.clone() else {
         return;
     };
+    (draft.width_mm, draft.height_mm) = own_size;
     let mut commands = vec![Command::SetShapeKind {
         id,
         kind: ShapeKind::Image(draft),
@@ -455,8 +492,60 @@ fn offers(ui: &mut Ui, f: &mut PhotoForm, lang: Lang) {
     if let Some(index) = picked {
         f.chosen = index;
         f.show_before = false;
+        let lines = f.draft.take().filter(|d| d.dither.has_lines());
         f.draft = f.offers.get(index).map(|(i, _)| i.clone());
+        if let (Some(draft), Some(lines)) = (&mut f.draft, &lines) {
+            copy_lines(draft, lines);
+        }
     }
+}
+
+fn copy_lines(to: &mut ImageData, from: &ImageData) {
+    to.dither = from.dither;
+    to.line_mm = from.line_mm;
+    to.line_angle_deg = from.line_angle_deg;
+}
+
+/// Dots, or lines of several kinds.
+fn drawn_with(ui: &mut Ui, f: &mut PhotoForm, lang: Lang, unit: Unit) {
+    // Going back to the dots gives the ones of the proposal.
+    let dots = f.offers.get(f.chosen).map(|(i, _)| i.dither);
+    let Some(draft) = &mut f.draft else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.label(lang.t("Dessin", "Drawn with"));
+        let lines = draft.dither.has_lines();
+        if ui
+            .selectable_label(!lines, lang.t("Points", "Dots"))
+            .clicked()
+            && let Some(dots) = dots
+        {
+            draft.dither = dots;
+        }
+        for mode in DitherMode::ALL.into_iter().filter(|m| m.has_lines()) {
+            ui.selectable_value(&mut draft.dither, mode, dither_name(mode, lang));
+        }
+        if !draft.dither.has_lines() {
+            return;
+        }
+        ui.separator();
+        let name = lang.t("Écart", "Gap");
+        ui.label(name);
+        length(ui, unit, &mut draft.line_mm, 0.1..=20.0, name);
+        ui.weak(unit.name());
+        if draft.dither != DitherMode::Spiral {
+            let name = lang.t("Angle", "Angle");
+            ui.label(name);
+            let look = Number {
+                range: -90.0..=90.0,
+                speed: 1.0,
+                decimals: 0,
+                suffix: "°",
+            };
+            number(ui, &mut draft.line_angle_deg, look, name);
+        }
+    });
 }
 
 fn sliders(ui: &mut Ui, f: &mut PhotoForm, lang: Lang) {

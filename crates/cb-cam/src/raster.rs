@@ -1,6 +1,7 @@
 //! Engraving pictures row by row.
 
 use crate::fill::{RowWriter, Span};
+use crate::screen::Screen;
 use crate::toolpath::Builder;
 use crate::{CamError, MAX_MOVES};
 use cb_core::kurbo::{Affine, Point, Rect, Shape as _};
@@ -35,8 +36,7 @@ pub(crate) fn engrave(
         dot: (area.width() / columns, area.height() / rows),
     };
     let (columns, rows) = (columns as usize, rows as usize);
-    let sampled = grid.sample(columns, rows);
-    let dots = dither(&sampled, columns, rows, image.dither);
+    let dots = grid.dots(columns, rows);
     let power = |gray: u8| -> f64 {
         if gray == 255 {
             0.0
@@ -105,7 +105,7 @@ pub fn picture_dots(image: &ImageData, interval_mm: f64, most: f64) -> Dots {
     Dots {
         columns,
         rows,
-        gray: dither(&grid.sample(columns, rows), columns, rows, image.dither),
+        gray: grid.dots(columns, rows),
         step_mm: step,
     }
 }
@@ -121,6 +121,25 @@ struct Grid<'a> {
 }
 
 impl Grid<'_> {
+    /// What to burn: 0 burns, 255 does not.
+    fn dots(&self, columns: usize, rows: usize) -> Vec<u8> {
+        let gray = self.sample(columns, rows);
+        if !self.image.dither.has_lines() {
+            return dither(&gray, columns, rows, self.image.dither);
+        }
+        // The lines belong to the picture: they turn and grow with it, but
+        // their distance is the one on the material.
+        let scale = self.to_picture.determinant().abs().sqrt().max(1e-9);
+        let screen = Screen::new(self.image, self.dot.0.max(self.dot.1));
+        screen.draw(&gray, columns, |column, row| {
+            let p = Point::new(
+                self.origin.x + (column as f64 + 0.5) * self.dot.0,
+                self.origin.y - (row as f64 + 0.5) * self.dot.1,
+            );
+            ((self.to_picture * p).to_vec2() / scale).to_point()
+        })
+    }
+
     /// Average gray under each dot. Outside the picture is white.
     fn sample(&self, columns: usize, rows: usize) -> Vec<u8> {
         let pixels_per_dot = {

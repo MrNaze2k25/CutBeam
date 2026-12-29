@@ -69,6 +69,10 @@ pub fn dither(pixels: &[u8], width: usize, height: usize, mode: DitherMode) -> V
         DitherMode::JarvisJudiceNinke => diffuse(pixels, width, JARVIS),
         DitherMode::Stucki => diffuse(pixels, width, STUCKI),
         DitherMode::Atkinson => diffuse(pixels, width, ATKINSON),
+        // The lines need the real size of the dots: `cb-cam` draws them.
+        DitherMode::Lines | DitherMode::Waves | DitherMode::Spiral | DitherMode::Hatching => {
+            diffuse(pixels, width, STUCKI)
+        }
     }
 }
 

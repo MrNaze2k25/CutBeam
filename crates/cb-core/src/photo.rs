@@ -16,14 +16,14 @@ const WHITE: f32 = 0.985;
 
 /// Gray levels from 0 (black) to 1 (white).
 #[derive(Clone)]
-struct Plane {
-    width: usize,
-    height: usize,
-    data: Vec<f32>,
+pub(crate) struct Plane {
+    pub width: usize,
+    pub height: usize,
+    pub data: Vec<f32>,
 }
 
 impl Plane {
-    fn zip(&self, other: &Self, f: impl Fn(f32, f32) -> f32) -> Self {
+    pub fn zip(&self, other: &Self, f: impl Fn(f32, f32) -> f32) -> Self {
         Self {
             data: self
                 .data
@@ -36,7 +36,7 @@ impl Plane {
     }
 
     /// Average of the square around each point. Same cost for any radius.
-    fn blur(&self, radius: usize) -> Self {
+    pub fn blur(&self, radius: usize) -> Self {
         let pass = |input: &[f32], length: usize| -> Vec<f32> {
             let mut out = Vec::with_capacity(input.len());
             for line in input.chunks(length) {
@@ -69,7 +69,7 @@ impl Plane {
     }
 
     /// Value between the points, for a place given from 0 to 1.
-    fn between(&self, x: f32, y: f32) -> f32 {
+    pub fn between(&self, x: f32, y: f32) -> f32 {
         let part = |v: f32, count: usize| {
             let v = (v * count as f32 - 0.5).clamp(0.0, (count - 1) as f32);
             let low = v.floor() as usize;
@@ -90,7 +90,7 @@ impl Plane {
 }
 
 /// Copy of at most `side` points, each one the average of what it covers.
-fn small(image: &ImageData, side: usize) -> Plane {
+pub(crate) fn small(image: &ImageData, side: usize) -> Plane {
     let (w, h) = (image.width_px as usize, image.height_px as usize);
     let step = w.max(h).div_ceil(side).max(1);
     let (width, height) = (w.div_ceil(step), h.div_ceil(step));
@@ -99,10 +99,18 @@ fn small(image: &ImageData, side: usize) -> Plane {
         for x in 0..width {
             let (mut sum, mut count) = (0u64, 0u64);
             for line in y * step..((y + 1) * step).min(h) {
-                let row = &image.pixels[line * w..(line + 1) * w];
-                let part = &row[x * step..((x + 1) * step).min(w)];
-                sum += part.iter().map(|p| u64::from(*p)).sum::<u64>();
-                count += part.len() as u64;
+                let span = line * w + x * step..line * w + ((x + 1) * step).min(w);
+                count += span.len() as u64;
+                let part = &image.pixels[span.clone()];
+                sum += match &image.mask {
+                    None => part.iter().map(|p| u64::from(*p)).sum::<u64>(),
+                    // What was cut out counts as a white background.
+                    Some(mask) => part
+                        .iter()
+                        .zip(&mask[span])
+                        .map(|(p, m)| u64::from(on_white(*p, *m)))
+                        .sum(),
+                };
             }
             data.push(sum as f32 / (count.max(1) as f32 * 255.0));
         }
@@ -212,8 +220,25 @@ fn relit(image: &ImageData) -> Option<Vec<f32>> {
     Some(out)
 }
 
+/// Gray seen through a mask laid on a white sheet.
+fn on_white(gray: u8, mask: u8) -> u8 {
+    let (gray, mask) = (u32::from(gray), u32::from(mask));
+    // At most 255 by construction.
+    ((gray * mask + 255 * (255 - mask) + 127) / 255) as u8
+}
+
 /// Every setting of the picture applied. 0 burns the most.
 pub(crate) fn render(image: &ImageData) -> Vec<u8> {
+    let mut out = render_all(image);
+    if let Some(mask) = &image.mask {
+        for (v, m) in out.iter_mut().zip(mask.iter()) {
+            *v = on_white(*v, *m);
+        }
+    }
+    out
+}
+
+fn render_all(image: &ImageData) -> Vec<u8> {
     let sharp = image.sharpen as f32;
     let sharp = if image.pixels.len() > MAX_SHARPENED {
         0.0

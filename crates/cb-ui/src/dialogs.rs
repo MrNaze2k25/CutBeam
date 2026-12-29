@@ -3,6 +3,7 @@
 
 use crate::actions::{Action, Dialog};
 use crate::bending::{self, HingeForm};
+use crate::cutout::{self, CutoutForm};
 use crate::feedback::{self, Draft, Topic};
 use crate::i18n::Explain;
 use crate::jobs::Job;
@@ -13,6 +14,7 @@ use crate::making::{self, NestForm, TraceForm};
 use crate::models::{self, ModelForm, SeriesForm};
 use crate::photo::{self, PhotoForm};
 use crate::selling::{self, PriceForm};
+use crate::splitting::{self, JigForm, TileForm};
 use crate::state::{AfterSave, State, Tone};
 use crate::stock::{self, StockForm};
 use crate::test_photo::{self, ReadForm};
@@ -88,6 +90,9 @@ pub struct Dialogs {
     pub nest: NestForm,
     pub price: PriceForm,
     pub photo: PhotoForm,
+    pub cutout: CutoutForm,
+    pub tiles: TileForm,
+    pub jig: JigForm,
     pub read: ReadForm,
     pub models: ModelForm,
     pub series: SeriesForm,
@@ -139,6 +144,9 @@ impl Default for Dialogs {
             nest: NestForm::default(),
             price: PriceForm::default(),
             photo: PhotoForm::default(),
+            cutout: CutoutForm::default(),
+            tiles: TileForm::default(),
+            jig: JigForm::default(),
             read: ReadForm::default(),
             models: ModelForm::default(),
             series: SeriesForm::default(),
@@ -286,6 +294,9 @@ fn content(ui: &mut Ui, dialog: Dialog, state: &mut State, w: &mut Workspace) {
         Dialog::Check => crate::checks::window(ui, state, w),
         Dialog::Price => selling::window(ui, state, w),
         Dialog::Photo => photo::window(ui, state, w),
+        Dialog::Cutout => cutout::window(ui, state, w),
+        Dialog::Tiles => splitting::tiles_window(ui, state, w),
+        Dialog::Jig => splitting::jig_window(ui, state, w),
         Dialog::ReadTest => test_photo::window(ui, state, w),
         Dialog::Models => models::models_window(ui, state, w),
         Dialog::Series => models::series_window(ui, state, w),

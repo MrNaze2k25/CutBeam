@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 pub const MAX_PIECES: usize = 1000;
-const EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "svg", "bmp"];
+const EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "svg", "bmp", "webp", "heic", "heif"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SeriesOptions {
@@ -95,6 +95,8 @@ fn load(path: &Path, frame: &ImageData, o: &SeriesOptions) -> Result<ShapeKind, 
             width_mm: image.width_mm * scale,
             height_mm: image.height_mm * scale,
             pixels: Arc::clone(&image.pixels),
+            // The one of the model is about another picture.
+            mask: None,
             ..frame.clone()
         };
         return Ok(ShapeKind::Image(if o.tune {

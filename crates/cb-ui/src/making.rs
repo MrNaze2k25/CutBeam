@@ -62,6 +62,7 @@ struct TraceKey {
     id: ShapeId,
     options: TraceOptions,
     look: (f64, f64, f64, bool),
+    mask: Option<usize>,
 }
 
 struct Traced {
@@ -124,18 +125,12 @@ fn follow_picture(key: TraceKey, image: &ImageData) -> Traced {
         },
     );
     // Small and pale, so that the outline stands out.
-    let step = image.width_px.max(image.height_px).div_ceil(400).max(1);
-    let (w, h) = (
-        image.width_px.div_ceil(step),
-        image.height_px.div_ceil(step),
-    );
-    let gray = (0..h)
-        .flat_map(|y| (0..w).map(move |x| (x * step, y * step)))
-        .map(|(x, y)| {
-            let index = y as usize * image.width_px as usize + x as usize;
-            let v = image.pixels.get(index).map_or(255, |p| image.adjust(*p));
-            Color32::from_gray(150 + (u32::from(v) * 105 / 255) as u8)
-        })
+    let small = image.reduced(400);
+    let (w, h) = (small.width_px, small.height_px);
+    let gray = small
+        .adjusted_pixels()
+        .iter()
+        .map(|v| Color32::from_gray(150 + (u32::from(*v) * 105 / 255) as u8))
         .collect();
     Traced {
         key,
@@ -161,6 +156,7 @@ pub fn trace_window(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
         id,
         options: f.options,
         look: (image.brightness, image.contrast, image.gamma, image.invert),
+        mask: image.mask_id(),
     };
     if let Some(traced) = f.task.poll() {
         let options = egui::TextureOptions::LINEAR;

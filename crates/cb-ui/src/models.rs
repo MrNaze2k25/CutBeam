@@ -12,7 +12,7 @@ use crate::state::{State, Tone};
 use crate::surface::Surface;
 use crate::theme;
 use crate::widgets::{call_it, combo, form, length, row, strong_button, whole};
-use cb_controller::Operation;
+use cb_controller::{MaterialSetting, Operation};
 use cb_core::geom::flatten;
 use cb_core::kurbo::{Affine, Rect};
 use cb_core::shape::Shape;
@@ -82,13 +82,34 @@ impl Explain for TemplateError {
     }
 }
 
+/// True when something is drawn on the layer.
+pub fn is_used(w: &Workspace, id: LayerId) -> bool {
+    let pages = w.project.pages.iter().flat_map(|p| &p.shapes);
+    let mut leaves = pages.flat_map(|s| s.leaves());
+    leaves.any(|l| l.shape.layer == id)
+}
+
+/// Values of the machine for a material, the nearest to the sheet in use.
+pub fn known<'a>(
+    state: &'a State,
+    w: &'a Workspace,
+    material: Option<&str>,
+    operation: Operation,
+) -> Option<&'a MaterialSetting> {
+    let sheet = state.settings.sheet_mm;
+    quick::settings(state, w)
+        .filter(|m| Some(m.material.as_str()) == material)
+        .filter(|m| m.operation == operation && !quick::is_for_photos(m))
+        .min_by(|a, b| {
+            let far = |t: Option<f64>| t.map_or(0.0, |t| (t - sheet).abs());
+            far(a.thickness_mm).total_cmp(&far(b.thickness_mm))
+        })
+}
+
 /// Layers for the cut and for the engraving: the ones in use when they have
 /// the right mode, free ones otherwise.
-fn layers(w: &Workspace) -> (LayerId, LayerId) {
-    let used = |id: LayerId| {
-        let mut leaves = w.project.shapes().iter().flat_map(|s| s.leaves());
-        leaves.any(|l| l.shape.layer == id)
-    };
+pub fn layers(w: &Workspace) -> (LayerId, LayerId) {
+    let used = |id: LayerId| is_used(w, id);
     let pick = |mode: CutMode, not: Option<LayerId>| {
         let mut list = w
             .project
@@ -105,36 +126,30 @@ fn layers(w: &Workspace) -> (LayerId, LayerId) {
 
 /// Modes of the two layers, with the values known for the material. A layer
 /// that is already used keeps its own.
-fn layer_commands(state: &State, w: &Workspace, cut: LayerId, engrave: LayerId) -> Vec<Command> {
-    let used = |id: LayerId| {
-        let mut leaves = w.project.shapes().iter().flat_map(|s| s.leaves());
-        leaves.any(|l| l.shape.layer == id)
-    };
-    let sheet = state.settings.sheet_mm;
-    let known = |operation: Operation| {
-        quick::settings(state, w)
-            .filter(|m| Some(&m.material) == state.settings.material.as_ref())
-            .filter(|m| m.operation == operation && !quick::is_for_photos(m))
-            .min_by(|a, b| {
-                let far = |t: Option<f64>| t.map_or(0.0, |t| (t - sheet).abs());
-                far(a.thickness_mm).total_cmp(&far(b.thickness_mm))
-            })
-    };
-    [
-        (cut, CutMode::Line, Operation::Cut),
-        (engrave, CutMode::Fill, Operation::Engrave),
-    ]
-    .into_iter()
-    .filter(|(id, ..)| !used(*id))
-    .filter_map(|(id, mode, operation)| {
-        let layer = w.project.layer(id)?;
-        let mut layer = known(operation).map_or(layer.clone(), |m| layer_for_material(layer, m));
-        layer.mode = mode;
-        layer.output_enabled = true;
-        layer.visible = true;
-        Some(Command::UpdateLayer { layer })
-    })
-    .collect()
+pub fn layer_commands(
+    state: &State,
+    w: &Workspace,
+    cut: LayerId,
+    engrave: LayerId,
+) -> Vec<Command> {
+    let material = state.settings.material.as_deref();
+    let known = |operation| known(state, w, material, operation);
+    let mut list = vec![(cut, CutMode::Line, Operation::Cut)];
+    if engrave != cut {
+        list.push((engrave, CutMode::Fill, Operation::Engrave));
+    }
+    list.into_iter()
+        .filter(|(id, ..)| !is_used(w, *id))
+        .filter_map(|(id, mode, operation)| {
+            let layer = w.project.layer(id)?;
+            let mut layer =
+                known(operation).map_or(layer.clone(), |m| layer_for_material(layer, m));
+            layer.mode = mode;
+            layer.output_enabled = true;
+            layer.visible = true;
+            Some(Command::UpdateLayer { layer })
+        })
+        .collect()
 }
 
 /// Outlines of a text are only made once it is in a project.

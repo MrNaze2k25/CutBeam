@@ -160,7 +160,7 @@ fn pictures_load_with_their_size() {
     assert!(picture::decode(b"not a picture", 254.0).is_err());
     assert!(picture::decode(&[], 0.0).is_err());
     assert!(matches!(
-        import_file(&PathBuf::from("x.pdf"), 254.0),
+        import_file(&PathBuf::from("x.doc"), 254.0),
         Err(IoError::UnknownType(_))
     ));
 }

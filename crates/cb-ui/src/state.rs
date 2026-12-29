@@ -98,6 +98,8 @@ pub struct State {
     pub job: JobTask,
     pub checks: Checks,
     pub history: History,
+    /// Colours of the photos opened, to cut them out.
+    pub colors: crate::cutout::Colors,
     pub mcp: Mcp,
     pub updater: Updater,
     /// The running job, or one that was interrupted.
@@ -172,6 +174,7 @@ impl State {
             job: JobTask::default(),
             checks: Checks::default(),
             history: History::load(&folder),
+            colors: crate::cutout::Colors::default(),
             mcp,
             updater: Updater::default(),
             unfinished: None,
@@ -517,7 +520,7 @@ impl State {
     pub fn show(&mut self, w: &mut Workspace, dialog: Dialog) {
         let needs_shapes = matches!(
             dialog,
-            Dialog::Offset | Dialog::GridArray | Dialog::CircularArray
+            Dialog::Offset | Dialog::GridArray | Dialog::CircularArray | Dialog::Jig
         );
         if needs_shapes && self.selection.is_empty() {
             return self.problem(&cb_core::CommandError::NothingSelected);
@@ -532,7 +535,9 @@ impl State {
                 let text = self.t("Sélectionnez d'abord une image.", "Select a picture first.");
                 self.toast(Tone::Bad, text);
             }
-            Dialog::Photo if crate::making::selected_picture(self, w).is_none() => {
+            Dialog::Photo | Dialog::Cutout
+                if crate::making::selected_picture(self, w).is_none() =>
+            {
                 let text = self.t(
                     "Importez une photo, ou sélectionnez-la.",
                     "Import a photo, or select it.",
@@ -543,6 +548,9 @@ impl State {
             _ => {
                 if dialog == Dialog::Models {
                     crate::models::prepare(self, w);
+                }
+                if dialog == Dialog::Tiles {
+                    crate::splitting::prepare(self, w);
                 }
                 if dialog == Dialog::Hinge {
                     crate::bending::prepare(self, w);

@@ -1,4 +1,5 @@
-use crate::{IoError, dxf, file, picture, svg};
+use crate::{IoError, dxf, file, pdf, picture, svg};
+use cb_core::cutout::Tint;
 use cb_core::kurbo::{Affine, Rect};
 use cb_core::shape::bounds_of;
 use cb_core::{Command, LayerId, NewShape, Shape, ShapeId, ShapeKind};
@@ -8,18 +9,23 @@ use std::path::Path;
 pub enum ImportKind {
     Svg,
     Dxf,
+    Pdf,
     Picture,
 }
 
 impl ImportKind {
-    pub const EXTENSIONS: [&'static str; 6] = ["svg", "dxf", "png", "jpg", "jpeg", "bmp"];
+    pub const EXTENSIONS: [&'static str; 11] = [
+        "svg", "dxf", "pdf", "ai", "png", "jpg", "jpeg", "bmp", "webp", "heic", "heif",
+    ];
+    pub const PICTURES: [&'static str; 7] = ["png", "jpg", "jpeg", "bmp", "webp", "heic", "heif"];
 
     pub fn from_path(path: &Path) -> Option<Self> {
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
             "svg" => Some(Self::Svg),
             "dxf" => Some(Self::Dxf),
-            "png" | "jpg" | "jpeg" | "bmp" => Some(Self::Picture),
-            _ => None,
+            // Illustrator writes a PDF in its files, unless told not to.
+            "pdf" | "ai" => Some(Self::Pdf),
+            other => Self::PICTURES.contains(&other).then_some(Self::Picture),
         }
     }
 }
@@ -32,6 +38,8 @@ pub struct Imported {
     pub filled_layers: Vec<LayerId>,
     /// Things in the file that CutBeam cannot show, by kind.
     pub skipped: Vec<(String, usize)>,
+    /// Colours of a photo. A project only keeps its grays.
+    pub tint: Option<Tint>,
 }
 
 impl Imported {
@@ -73,7 +81,7 @@ impl Imported {
     }
 }
 
-/// Reads an SVG, DXF, PNG, JPG or BMP file. `dpi` sizes pictures.
+/// Reads a drawing or a picture. `dpi` sizes pictures.
 pub fn import_file(path: &Path, dpi: f64) -> Result<Imported, IoError> {
     let kind = ImportKind::from_path(path).ok_or_else(|| {
         let extension = path.extension().unwrap_or_default();
@@ -83,8 +91,9 @@ pub fn import_file(path: &Path, dpi: f64) -> Result<Imported, IoError> {
     match kind {
         ImportKind::Svg => svg::import(&data),
         ImportKind::Dxf => dxf::import(&data),
+        ImportKind::Pdf => pdf::import(data),
         ImportKind::Picture => {
-            let image = picture::decode(&data, dpi)?;
+            let (image, tint) = picture::decode_with_colors(&data, dpi)?;
             let mut shape = NewShape::new(LayerId::DEFAULT, ShapeKind::Image(image));
             shape.name = path
                 .file_stem()
@@ -92,6 +101,7 @@ pub fn import_file(path: &Path, dpi: f64) -> Result<Imported, IoError> {
                 .unwrap_or_default();
             Ok(Imported {
                 shapes: vec![shape],
+                tint,
                 ..Imported::default()
             })
         }

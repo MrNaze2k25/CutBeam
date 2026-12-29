@@ -270,6 +270,8 @@ fn every_screen_draws() {
             Dialog::BoxMaker,
             Dialog::Hinge,
             Dialog::Nest,
+            Dialog::Tiles,
+            Dialog::Jig,
             Dialog::Price,
             Dialog::Models,
             Dialog::Series,
@@ -1707,4 +1709,211 @@ fn leftovers_are_kept_and_filled() {
         assert!(b.x1 <= 130.01 && b.y1 <= 57.01, "{b:?}");
     }
     desk.shot("stock-packed");
+}
+
+/// Red ball on a green meadow, as a file.
+fn ball_file(desk: &Desk) -> PathBuf {
+    let picture = image::RgbImage::from_fn(900, 700, |x, y| {
+        let (dx, dy) = ((x as f32 - 450.0) / 230.0, (y as f32 - 340.0) / 230.0);
+        let inside = 1.0 - dx * dx - dy * dy;
+        let grain = ((x * 7919 + y * 104_729) % 17) as f32;
+        image::Rgb(if inside > 0.0 {
+            let light = 90.0 + 130.0 * (inside.sqrt() - dx * 0.4 - dy * 0.4).clamp(0.0, 1.1);
+            [light, light * 0.35 + grain, light * 0.3].map(|v| v as u8)
+        } else {
+            [95.0 + grain, 150.0 + grain - y as f32 * 0.03, 80.0 + grain].map(|v| v as u8)
+        })
+    });
+    let path = desk.folder.join("ball.png");
+    picture.save(&path).unwrap();
+    path
+}
+
+#[test]
+fn the_background_of_a_photo_goes_away() {
+    let mut desk = Desk::standard("cutout");
+    icube(&mut desk);
+    let path = ball_file(&desk);
+    desk.harness.state_mut().import_all(&[path]);
+    desk.steps(3);
+    desk.wait(|app| app.state.dialogs.photo.is_ready());
+    desk.harness.get_by_label("Détourer le fond…").click();
+    desk.steps(4);
+    desk.wait(|app| app.state.dialogs.cutout.is_ready());
+    desk.named();
+    desk.shot("cutout");
+    // A stroke on the meadow, to keep a part of it. The photo is centered in
+    // the window.
+    desk.harness.get_by_label("Garder").click();
+    desk.steps(2);
+    let middle = desk
+        .harness
+        .get_by_label("Annuler le trait")
+        .rect()
+        .center();
+    let from = Pos2::new(620.0, middle.y + 60.0);
+    desk.drag(from, from + vec2(60.0, 0.0));
+    desk.wait(|app| app.state.dialogs.cutout.is_ready());
+    desk.shot("cutout-stroke");
+    desk.harness.get_by_label("Annuler le trait").click();
+    desk.steps(3);
+    desk.wait(|app| app.state.dialogs.cutout.is_ready());
+    desk.harness
+        .get_by_label("Ajouter le contour à découper, à")
+        .click();
+    desk.steps(2);
+    desk.harness.get_by_label("Enlever le fond").click();
+    desk.steps(4);
+    assert!(!desk.harness.state().state.dialogs.is_open(Dialog::Cutout));
+    let shared = desk.harness.state().shared.clone();
+    let project = shared.lock().project.clone();
+    let [photo, outline] = project.shapes() else {
+        panic!("{} shapes", project.shapes().len());
+    };
+    let ShapeKind::Image(image) = &photo.kind else {
+        panic!("the photo is still a picture");
+    };
+    let mask = image.mask.as_ref().unwrap();
+    let kept = mask.iter().filter(|m| **m > 127).count() as f64 / mask.len() as f64;
+    // The ball covers 26 % of the photo.
+    assert!((kept - 0.264).abs() < 0.01, "{kept}");
+    // The outline goes around it, 2 mm away.
+    let ball = photo.bounding_box().width() * 460.0 / 900.0;
+    let around = outline.bounding_box();
+    assert!(
+        (around.width() - ball - 4.0).abs() < 1.0,
+        "{around:?} {ball}"
+    );
+    assert_eq!(project.layer(outline.layer).unwrap().mode, CutMode::Line);
+    desk.wait(|app| app.state.dialogs.photo.is_ready());
+    desk.shot("photo-cutout");
+    for name in ["Lignes", "Vagues", "Hachures", "Spirale"] {
+        // The tool bar has lines too.
+        let button = desk.harness.get_all_by_label(name).last();
+        button.unwrap().click();
+        desk.steps(3);
+        desk.wait(|app| app.state.dialogs.photo.is_ready());
+        desk.shot(&format!("photo-{name}"));
+    }
+    desk.harness.get_by_label("Contrasté").click();
+    desk.steps(3);
+    desk.harness.get_by_label("Appliquer").click();
+    desk.steps(3);
+    let project = shared.lock().project.clone();
+    let ShapeKind::Image(image) = &project.shapes()[0].kind else {
+        panic!("the photo is still a picture");
+    };
+    assert_eq!(image.dither, cb_core::DitherMode::Spiral);
+    assert!(image.mask.is_some() && image.stretch);
+    desk.shot("cutout-done");
+}
+
+#[test]
+fn a_large_drawing_goes_on_several_pages() {
+    let mut desk = Desk::standard("tiles");
+    icube(&mut desk);
+    let path = desk.folder.join("sign.svg");
+    std::fs::write(
+        &path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="360mm" height="90mm" viewBox="0 0 360 90">
+        <rect x="1" y="1" width="358" height="88" rx="12" fill="none" stroke="#000000"/>
+        <circle cx="180" cy="45" r="30" fill="none" stroke="#ff0000"/>
+        <path d="M20 45 L120 20 L120 70 Z M220 20 h110 v50 h-110 z" fill="none" stroke="#ff0000"/>
+        </svg>"##,
+    )
+    .unwrap();
+    desk.harness.state_mut().import_all(&[path]);
+    desk.steps(3);
+    // The way out is told right away.
+    let told = |app: &App| {
+        app.state
+            .toasts
+            .iter()
+            .any(|t| t.text.contains("En morceaux"))
+    };
+    assert!(told(desk.harness.state()));
+    desk.ask(Action::Show(Dialog::Tiles));
+    desk.named();
+    desk.shot("tiles");
+    desk.harness
+        .get_by_label("Plusieurs plaques, emboîtées comme un puzzle")
+        .click();
+    desk.steps(3);
+    desk.shot("tiles-puzzle");
+    desk.harness
+        .get_by_label("Une seule planche, que je décale")
+        .click();
+    desk.steps(3);
+    desk.harness.get_by_label("Créer les pages").click();
+    desk.steps(2);
+    desk.wait(|app| !app.state.dialogs.tiles.is_busy());
+    assert!(!desk.harness.state().state.dialogs.is_open(Dialog::Tiles));
+    let shared = desk.harness.state().shared.clone();
+    let project = shared.lock().project.clone();
+    assert_eq!((project.pages.len(), project.active_page), (4, 1));
+    let marks = project.layers.iter().find(|l| l.name == "Repères").unwrap();
+    assert_eq!((marks.mode, marks.passes), (CutMode::Line, 1));
+    let on = |page: usize, layer| {
+        let shapes = project.pages[page].shapes.iter();
+        shapes.filter(|s| s.layer == layer).count()
+    };
+    assert_eq!((on(1, marks.id), on(2, LayerId::Guide1)), (2, 2));
+    desk.steps(4);
+    desk.shot("tiles-page");
+    // Every page can be burnt: nothing leaves the bed.
+    for index in 1..4 {
+        desk.run(Command::SelectPage { index });
+        desk.ask(Action::Show(Dialog::Preview));
+        desk.wait(|app| !app.state.job_is_busy());
+        desk.shot(&format!("tiles-preview-{index}"));
+        desk.ask(Action::Show(Dialog::Preview));
+        let (project, options) = {
+            let w = shared.lock();
+            (w.project.clone(), w.job_options(None))
+        };
+        let job = cb_cam::generate_toolpath(&project, &options).unwrap();
+        assert!(job.warnings.is_empty(), "{index}: {:?}", job.warnings);
+    }
+    // One undo removes them all.
+    for _ in 0..4 {
+        desk.ask(Action::Undo);
+    }
+    assert_eq!(shared.lock().project.pages.len(), 1);
+}
+
+#[test]
+fn a_template_holds_the_pieces() {
+    let mut desk = Desk::standard("jig");
+    icube(&mut desk);
+    desk.ask(Action::Show(Dialog::Models));
+    desk.harness.get_by_label("Porte-clés").click();
+    desk.steps(2);
+    desk.harness.get_by_label("Créer").click();
+    desk.steps(3);
+    let shared = desk.harness.state().shared.clone();
+    // The hole of the ring is a shape of its own: it goes with the piece.
+    desk.ask(Action::SelectAll);
+    desk.ask(Action::Show(Dialog::Jig));
+    desk.named();
+    desk.shot("jig");
+    desk.harness.get_by_label("Créer").click();
+    desk.steps(4);
+    assert!(!desk.harness.state().state.dialogs.is_open(Dialog::Jig));
+    let project = shared.lock().project.clone();
+    assert_eq!((project.pages.len(), project.active_page), (3, 1));
+    assert_eq!(project.pages[1].name, "Gabarit");
+    let holes = &project.pages[1].shapes;
+    assert_eq!(holes.len(), 3);
+    // The hole of the ring is already there: only the text is burnt.
+    let burnt = project.pages[2].shapes.iter();
+    assert_eq!(burnt.filter(|s| !s.layer.is_guide_layer()).count(), 3);
+    let layer = project.layer(holes[0].layer).unwrap();
+    assert_eq!(
+        (layer.mode, layer.name.as_str()),
+        (CutMode::Line, "Gabarit")
+    );
+    desk.shot("jig-holes");
+    desk.run(Command::SelectPage { index: 2 });
+    desk.steps(3);
+    desk.shot("jig-pieces");
 }

@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 cb-core.workspace = true
+hayro-svg.workspace = true
+heic-rs.workspace = true
 image.workspace = true
 serde.workspace = true
 serde_json.workspace = true

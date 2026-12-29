@@ -95,10 +95,13 @@ pub fn menu(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                         A::Show(Dialog::Models),
                         A::Show(Dialog::Series),
                         A::Show(Dialog::Photo),
+                        A::Show(Dialog::Cutout),
                         A::Show(Dialog::Trace),
                         A::Show(Dialog::BoxMaker),
                         A::Show(Dialog::Hinge),
                         A::Show(Dialog::Nest),
+                        A::Show(Dialog::Tiles),
+                        A::Show(Dialog::Jig),
                     ],
                 ],
             ),
@@ -694,8 +697,8 @@ const TOOL_PX: f32 = 26.0;
 const TOOL_GAP: f32 = 3.0;
 
 /// Height of a tool with its name.
-const TOOL_ROW: f32 = 23.0;
-const TOOL_TITLE: f32 = 18.0;
+const TOOL_ROW: f32 = 21.0;
+const TOOL_TITLE: f32 = 17.0;
 
 type NamedTool = (Action, &'static str, &'static str, usize);
 
@@ -748,8 +751,11 @@ const TOOLS: [(&str, &str, &[NamedTool]); 4] = [
             (Action::Show(Dialog::BoxMaker), "Boîte", "Box", 0),
             (Action::Show(Dialog::Hinge), "Bois pliable", "Hinge", 0),
             (Action::Show(Dialog::Photo), "Photo", "Photo", 1),
+            (Action::Show(Dialog::Cutout), "Détourer", "Cut out", 1),
             (Action::Show(Dialog::Trace), "Image en tracé", "Trace", 1),
             (Action::Show(Dialog::Nest), "Ranger", "Nest", 0),
+            (Action::Show(Dialog::Tiles), "En morceaux", "In parts", 0),
+            (Action::Show(Dialog::Jig), "Gabarit", "Template", 1),
             (Action::Show(Dialog::Series), "Série", "Series", 0),
             (Action::Show(Dialog::QrCode), "Code QR", "QR code", 0),
         ],

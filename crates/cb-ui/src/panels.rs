@@ -305,10 +305,15 @@ fn picture_editor(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
     if widgets::strong_button(ui, true, label).clicked() {
         state.ask(Action::Show(Dialog::Photo));
     }
-    let label = lang.t("Convertir en tracé…", "Convert to an outline…");
-    if ui.button(label).clicked() {
-        state.ask(Action::Show(Dialog::Trace));
-    }
+    ui.horizontal(|ui| {
+        if ui.button(lang.t("Détourer…", "Cut out…")).clicked() {
+            state.ask(Action::Show(Dialog::Cutout));
+        }
+        let label = lang.t("Convertir en tracé…", "Convert to an outline…");
+        if ui.button(label).clicked() {
+            state.ask(Action::Show(Dialog::Trace));
+        }
+    });
     form("picture").show(ui, |ui| {
         row(ui, lang.t("Tramage", "Dithering"), |ui| {
             combo(
@@ -324,6 +329,14 @@ fn picture_editor(ui: &mut Ui, state: &mut State, w: &mut Workspace) {
                 },
             );
         });
+        if image.dither.has_lines() {
+            let unit = state.unit();
+            let name = lang.t("Écart des lignes", "Gap of the lines");
+            row(ui, name, |ui| {
+                widgets::length(ui, unit, &mut image.line_mm, 0.1..=20.0, name);
+                ui.weak(unit.name());
+            });
+        }
         for (value, range, fr, en) in [
             (
                 &mut image.brightness,

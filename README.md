@@ -28,15 +28,19 @@ A machine does not know where its head is when it is switched on. With limit swi
 ## What it does
 
 - Draws lines, rectangles, ellipses, polygons, stars, text and QR codes, with node editing, tabs, offsets, welding, subtraction and arrays. Scissors remove the part of a line between two crossings.
-- Opens SVG, DXF, PNG, JPG and BMP files. Exports SVG, DXF and G-code.
+- Opens SVG, DXF, PDF, PNG, JPG, BMP, WebP and HEIC files. Exports SVG, DXF and G-code.
 - Has 24 cut layers and two guide layers that never reach the laser.
 - Looks at a photo and offers settings that keep its light, its shadows and its details, shown burnt on the material you chose.
+- Takes the background off a photo, corrects the edge where you paint, and draws the outline to cut around it.
+- Draws a photo with dots, or with lines, waves, a spiral or hatching.
 - Reads the photo of a material test, finds the best square and keeps its speed and power.
 - Has ready-made models: sign, key ring, coaster, gift tag, medal, bookmark, house number, pet tag. Type the text, get the drawing.
 - Makes a series from a table and a folder: each piece gets its own texts and its own photo or logo.
 - Turns a picture into outlines to cut or fill.
 - Makes finger-jointed boxes from their sizes and the thickness of the sheet.
 - Makes slits that let wood bend, from the thickness and the angle, and warns when the bend is too tight.
+- Cuts a drawing larger than the bed into several pages, for one sheet that you move or for plates that lock together.
+- Makes a cardboard template that holds ready-made pieces, with the engraving at each place.
 - Packs parts on the bed to save material, with small parts inside the holes of others.
 - Follows outlines, fills areas in sweeps or rings, and engraves photos with five kinds of dithering. Kerf compensation keeps parts at their drawn size.
 - Has settings for clean cuts: lead-in, overcut, pierce time, dashes, a lower head at each pass, and your own G-code before and after the job.
@@ -113,4 +117,4 @@ cutbeam --mcp --allow-edit my-project.cutbeam
 
 ## License
 
-MIT or Apache-2.0, as you prefer. See [LICENSE](LICENSE). The serial port library, `serialport`, is under MPL-2.0.
+MIT or Apache-2.0, as you prefer. See [LICENSE](LICENSE). The serial port library, `serialport`, is under MPL-2.0. HEIC photos use the HEVC standard, which is covered by patents in some countries: these licences say nothing about them.

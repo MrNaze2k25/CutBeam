@@ -18,10 +18,21 @@ struct Reader {
     /// Layers met with a stroke.
     stroked: Vec<cb_core::LayerId>,
     to_bed: Affine,
+    /// Leave out what is filled in white: the paper of a printed page.
+    paper: bool,
 }
 
 /// Reads the shapes at their printed size, lower left corner at the origin.
 pub fn import(data: &[u8]) -> Result<Imported, IoError> {
+    read(data, MM_PER_PX, false)
+}
+
+/// Same for a page made from a PDF, which counts in points.
+pub(crate) fn import_page(data: &[u8]) -> Result<Imported, IoError> {
+    read(data, 25.4 / 72.0, true)
+}
+
+fn read(data: &[u8], mm: f64, paper: bool) -> Result<Imported, IoError> {
     // Runs only when the drawing holds text.
     let fonts = usvg::FontdbResolver::new(|| {
         let mut db = usvg::fontdb::Database::new();
@@ -43,7 +54,8 @@ pub fn import(data: &[u8]) -> Result<Imported, IoError> {
         out: Imported::default(),
         layers: LayerPicker::default(),
         stroked: Vec::new(),
-        to_bed: Affine::new([MM_PER_PX, 0.0, 0.0, -MM_PER_PX, 0.0, height * MM_PER_PX]),
+        to_bed: Affine::new([mm, 0.0, 0.0, -mm, 0.0, height * mm]),
+        paper,
     };
     reader.group(tree.root());
     let mut out = reader.out;
@@ -105,6 +117,9 @@ impl Reader {
             (None, Some(fill)) => paint_color(fill.paint()),
             (None, None) => return,
         };
+        if self.paper && source.stroke().is_none() && color == [255; 3] {
+            return;
+        }
         let layer = self.layers.pick(color);
         if source.stroke().is_some() {
             self.stroked.push(layer);

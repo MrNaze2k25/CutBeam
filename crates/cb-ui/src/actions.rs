@@ -36,6 +36,12 @@ pub enum Dialog {
     QrCode,
     /// Finds the best settings of a photo.
     Photo,
+    /// Takes the background off a photo.
+    Cutout,
+    /// A large drawing in several parts.
+    Tiles,
+    /// Cardboard that holds blank pieces.
+    Jig,
     /// Reads the photo of a material test.
     ReadTest,
     /// Objects ready to make.
@@ -135,7 +141,7 @@ const fn info(
 
 impl Action {
     /// Actions that can have a shortcut, in the order of the settings page.
-    pub const ALL: [Action; 81] = [
+    pub const ALL: [Action; 84] = [
         Self::Show(Dialog::Tune),
         Self::New,
         Self::Open,
@@ -200,6 +206,9 @@ impl Action {
         Self::Show(Dialog::CircularArray),
         Self::Show(Dialog::QrCode),
         Self::Show(Dialog::Photo),
+        Self::Show(Dialog::Cutout),
+        Self::Show(Dialog::Tiles),
+        Self::Show(Dialog::Jig),
         Self::Show(Dialog::ReadTest),
         Self::Show(Dialog::Models),
         Self::Show(Dialog::Series),
@@ -536,6 +545,27 @@ impl Action {
                     "Photo : réglage automatique…",
                     "Photo: automatic settings…",
                     Some(I::Photo),
+                    "",
+                ),
+                Dialog::Cutout => info(
+                    "cutout",
+                    "Détourer une photo…",
+                    "Cut out a photo…",
+                    Some(I::Cutout),
+                    "",
+                ),
+                Dialog::Tiles => info(
+                    "tiles",
+                    "Grand dessin en morceaux…",
+                    "Large drawing in parts…",
+                    Some(I::Tiles),
+                    "",
+                ),
+                Dialog::Jig => info(
+                    "jig",
+                    "Gabarit de pose…",
+                    "Template for pieces…",
+                    Some(I::Jig),
                     "",
                 ),
                 Dialog::ReadTest => info(

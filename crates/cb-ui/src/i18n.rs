@@ -146,6 +146,10 @@ impl Explain for IoError {
             Self::InvalidProject(e) => format!("Le projet contient des données invalides : {e}"),
             Self::Svg(e) => format!("SVG illisible : {e}"),
             Self::Dxf(e) => format!("DXF illisible : {e}"),
+            Self::Pdf(e) => format!("PDF illisible : {e}"),
+            Self::PdfLocked => {
+                "Ce PDF est protégé par un mot de passe. Enregistrez-le sans protection, puis réessayez.".into()
+            }
             Self::Picture(e) => format!("Image illisible : {e}"),
             Self::Empty => "Ce fichier ne contient rien à importer.".into(),
             Self::UnknownType(t) => format!("Type de fichier non pris en charge : {t}"),
@@ -236,6 +240,10 @@ pub fn dither_name(mode: DitherMode, lang: Lang) -> &'static str {
         DitherMode::JarvisJudiceNinke => "Jarvis-Judice-Ninke",
         DitherMode::Stucki => "Stucki",
         DitherMode::Atkinson => "Atkinson",
+        DitherMode::Lines => lang.t("Lignes", "Lines"),
+        DitherMode::Waves => lang.t("Vagues", "Waves"),
+        DitherMode::Spiral => lang.t("Spirale", "Spiral"),
+        DitherMode::Hatching => lang.t("Hachures", "Hatching"),
     }
 }
 

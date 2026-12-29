@@ -9,7 +9,7 @@ use crate::state::{AfterSave, State, Tone};
 use crate::update::{Event, Stage};
 use crate::{bars, canvas, dialogs, estimate, making, preview, theme, unfinished};
 use cb_controller::{Catalog, ControllerState};
-use cb_core::{Command, Project, ShapeKind, VariableData};
+use cb_core::{Command, NewShape, Project, ShapeKind, VariableData};
 use cb_io::{ImportKind, import_file};
 use cb_mcp::{SharedWorkspace, Workspace};
 use eframe::egui::{self, Frame, Margin, Panel as Side, RichText, vec2};
@@ -181,6 +181,17 @@ impl App {
             let shift = bed.center() - bounds.center();
             imported.translate(shift.x, shift.y);
         }
+        if let Some(tint) = imported.tint.take()
+            && let [
+                NewShape {
+                    kind: ShapeKind::Image(image),
+                    ..
+                },
+            ] = &imported.shapes[..]
+        {
+            self.state.colors.remember(image, tint);
+        }
+        let large = bounds.width() > bed.width() + 0.01 || bounds.height() > bed.height() + 0.01;
         let skipped = imported.skipped.clone();
         self.state.run_and_select(&mut w, imported.into_command());
         if !skipped.is_empty() {
@@ -188,6 +199,13 @@ impl App {
             let text = self.state.t("Éléments ignorés :", "Left out:");
             let text = format!("{text} {}", list.join(", "));
             self.state.toast(Tone::Bad, text);
+        }
+        if large {
+            let text = self.state.t(
+                "Dessin plus grand que le plateau. « En morceaux » le découpe en plusieurs pages.",
+                "The drawing is larger than the bed. “In parts” cuts it into several pages.",
+            );
+            self.state.toast(Tone::Good, text);
         }
     }
 
@@ -366,7 +384,10 @@ impl App {
             Action::Import => {
                 let files = self
                     .file_dialog()
-                    .add_filter("SVG, DXF, PNG, JPG, BMP", &ImportKind::EXTENSIONS)
+                    .add_filter(
+                        "SVG, DXF, PDF, AI, PNG, JPG, BMP, WebP, HEIC",
+                        &ImportKind::EXTENSIONS,
+                    )
                     .pick_files();
                 self.import_all(&files.unwrap_or_default());
             }
@@ -443,7 +464,7 @@ impl App {
         if std::mem::take(&mut self.state.dialogs.read.wants_file)
             && let Some(path) = self
                 .file_dialog()
-                .add_filter("JPG, PNG, BMP", &["jpg", "jpeg", "png", "bmp"])
+                .add_filter("JPG, PNG, BMP, WebP, HEIC", &ImportKind::PICTURES)
                 .pick_file()
         {
             crate::test_photo::load(ctx, &mut self.state, path);
@@ -491,6 +512,7 @@ impl App {
         making::receive_nesting(&mut self.state, &mut w);
         crate::models::receive(&mut self.state, &mut w);
         crate::stock::receive(&mut self.state, &mut w);
+        crate::splitting::receive(&mut self.state, &mut w);
         let finished = w.controller.finished_jobs();
         if finished != self.finished_jobs {
             self.finished_jobs = finished;
